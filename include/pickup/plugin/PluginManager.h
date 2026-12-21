@@ -1,8 +1,10 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -71,7 +73,20 @@ class PluginManager {
   /** @brief 当前已加载的插件数量 */
   [[nodiscard]] size_t pluginCount() const;
 
+  /**
+   * @brief 诊断回调类型；库本身不向任何标准流输出
+   */
+  using ErrorCallback = std::function<void(std::string_view)>;
+
+  /**
+   * @brief 设置错误诊断回调（默认空，不产生任何输出）
+   * @param callback 回调在调用线程上、不持内部锁时执行
+   */
+  void setErrorCallback(ErrorCallback callback);
+
  private:
+  void reportError(std::string_view message) const;
+
   struct PluginEntry {
     std::string name;
     /// 插件实例；动态库的所有权由 plugin 的删除器持有，保证 dlclose 发生在 ~Plugin 之后
@@ -81,6 +96,8 @@ class PluginManager {
   std::vector<PluginEntry> plugins_;                                   ///< 按注册顺序排列
   std::unordered_map<std::string, std::shared_ptr<Plugin>> index_;  ///< 名称索引
   mutable std::mutex mutex_;
+  mutable std::mutex callbackMutex_;  ///< 保护 errorCallback_
+  ErrorCallback errorCallback_;
   bool initialized_{false};
 };
 

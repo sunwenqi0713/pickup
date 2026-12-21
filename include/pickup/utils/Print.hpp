@@ -2,7 +2,6 @@
 
 #include <deque>
 #include <iomanip>
-#include <iostream>
 #include <list>
 #include <map>
 #include <set>
@@ -18,9 +17,39 @@ namespace utils {
 
 namespace detail {
 
-/** @brief 前置声明 */
+/** @brief 基础类型与容器类型的字符串化重载集（前置声明，供递归模板查找） */
+
+inline std::string toString(const std::string& s, int indent = 0) {
+  (void)indent;
+  return "\"" + s + "\"";
+}
+
+template <typename T, std::enable_if_t<std::is_arithmetic_v<T>, int> = 0>
+inline std::string toString(T n, int indent = 0) {
+  (void)indent;
+  return std::to_string(n);
+}
+
 template <typename T>
-std::string toString(const T& obj, int indent);
+std::string toString(const std::vector<T>& c, int indent = 0);
+
+template <typename T>
+std::string toString(const std::list<T>& c, int indent = 0);
+
+template <typename T>
+std::string toString(const std::deque<T>& c, int indent = 0);
+
+template <typename T>
+std::string toString(const std::set<T>& c, int indent = 0);
+
+template <typename T>
+std::string toString(const std::unordered_set<T>& c, int indent = 0);
+
+template <typename K, typename V>
+std::string toString(const std::map<K, V>& c, int indent = 0);
+
+template <typename K, typename V>
+std::string toString(const std::unordered_map<K, V>& c, int indent = 0);
 
 template <typename T>
 std::string toStringContainer(const std::string& type, const T& c, int indent);
@@ -28,13 +57,38 @@ std::string toStringContainer(const std::string& type, const T& c, int indent);
 template <typename T>
 std::string toStringAssocContainer(const std::string& type, const T& c, int indent);
 
-/** @brief 基本类型 */
+/** @brief 核心实现 */
 
-inline std::string toString(const std::string& s, int = 0) { return "\"" + s + "\""; }
+template <typename T>
+std::string toStringContainer(const std::string& type, const T& c, int indent) {
+  std::stringstream ss;
+  std::string currentIndent(indent * 4, ' ');
+  ss << currentIndent << type << "\n" << currentIndent << "(\n";
 
-template <typename T, typename std::enable_if<std::is_arithmetic<T>::value, int>::type = 0>
-inline std::string toString(T n, int = 0) {
-  return std::to_string(n);
+  size_t index = 0;
+  std::string elementIndent((indent + 1) * 4, ' ');
+  for (const auto& elem : c) {
+    ss << elementIndent << "[" << index++ << "] => " << toString(elem, indent + 1) << "\n";
+  }
+
+  ss << currentIndent << ")\n";
+  return ss.str();
+}
+
+template <typename T>
+std::string toStringAssocContainer(const std::string& type, const T& c, int indent) {
+  std::stringstream ss;
+  std::string currentIndent(indent * 4, ' ');
+  ss << currentIndent << type << "\n" << currentIndent << "(\n";
+
+  std::string elementIndent((indent + 1) * 4, ' ');
+  for (const auto& pair : c) {
+    ss << elementIndent << "[" << toString(pair.first, indent + 1) << "] => "
+       << toString(pair.second, indent + 1) << "\n";
+  }
+
+  ss << currentIndent << ")\n";
+  return ss.str();
 }
 
 /** @brief STL 容器特化 */
@@ -72,40 +126,6 @@ std::string toString(const std::map<K, V>& c, int indent) {
 template <typename K, typename V>
 std::string toString(const std::unordered_map<K, V>& c, int indent) {
   return toStringAssocContainer("std::unordered_map<>", c, indent);
-}
-
-/** @brief 核心实现 */
-
-template <typename T>
-std::string toStringContainer(const std::string& type, const T& c, int indent) {
-  std::stringstream ss;
-  std::string currentIndent(indent * 4, ' ');
-  ss << currentIndent << type << "\n" << currentIndent << "(\n";
-
-  size_t index = 0;
-  std::string elementIndent((indent + 1) * 4, ' ');
-  for (const auto& elem : c) {
-    ss << elementIndent << "[" << index++ << "] => " << toString(elem, indent + 1) << "\n";
-  }
-
-  ss << currentIndent << ")\n";
-  return ss.str();
-}
-
-template <typename T>
-std::string toStringAssocContainer(const std::string& type, const T& c, int indent) {
-  std::stringstream ss;
-  std::string currentIndent(indent * 4, ' ');
-  ss << currentIndent << type << "\n" << currentIndent << "(\n";
-
-  std::string elementIndent((indent + 1) * 4, ' ');
-  for (const auto& pair : c) {
-    ss << elementIndent << "[" << toString(pair.first, indent + 1) << "] => "
-       << toString(pair.second, indent + 1) << "\n";
-  }
-
-  ss << currentIndent << ")\n";
-  return ss.str();
 }
 
 }  // namespace detail

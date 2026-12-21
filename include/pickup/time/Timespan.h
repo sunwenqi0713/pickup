@@ -20,6 +20,8 @@ namespace time {
  * 若需要日历字段（年/月/日…），请参阅 Time。
  *
  * @note 非线程安全。
+ * @note 内部以 int64_t 纳秒存储，加减乘等运算不做溢出检查（超出范围属于未定义行为）；
+ *       toString() 使用无符号取绝对值，可正确处理 INT64_MIN 边界。
  */
 class Timespan {
  public:

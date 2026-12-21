@@ -36,6 +36,14 @@ TEST(NumericTest, EqualZeroFloat) {
   EXPECT_FALSE(Equal(0.1f, 0.0f));
 }
 
+TEST(NumericTest, EqualZeroFloatingOverloadIsUnambiguous) {
+  EXPECT_TRUE(EqualZero(0.0f));
+  EXPECT_TRUE(EqualZero(1e-7f));
+  EXPECT_FALSE(EqualZero(0.1f));
+  EXPECT_TRUE(EqualZero(0.0));
+  EXPECT_FALSE(EqualZero(0.5));
+}
+
 TEST(NumericTest, BetweenIntegral) {
   EXPECT_TRUE(Between(5, 1, 10));
   EXPECT_TRUE(Between(1, 1, 10));
@@ -70,4 +78,6 @@ TEST(NumericTest, SignFloat) {
   EXPECT_EQ(Sign(3.14f), 1);
   EXPECT_EQ(Sign(-2.71f), -1);
   EXPECT_EQ(Sign(0.0f), 1);
+  // signbit 语义：负零返回 -1
+  EXPECT_EQ(Sign(-0.0f), -1);
 }

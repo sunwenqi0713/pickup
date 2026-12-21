@@ -129,6 +129,63 @@ std::string decode(std::string const& input) {
   return ret;
 }
 
+std::optional<std::string> decodeStrict(std::string_view input) {
+  if (input.size() % 4 != 0) return std::nullopt;
+
+  // 计算末尾 '=' 填充数量；'=' 只允许出现在最后 1~2 个位置
+  size_t padding = 0;
+  while (padding < 2 && padding < input.size() && input[input.size() - 1 - padding] == '=') {
+    ++padding;
+  }
+  const size_t dataLen = input.size() - padding;
+  // 数据区不得含 '='，且最后 4 字符块至少有 2 个有效字符
+  if (padding > 0 && dataLen % 4 == 0) return std::nullopt;
+  if (dataLen % 4 == 1) return std::nullopt;
+
+  std::string out;
+  out.reserve((dataLen / 4) * 3 + 2);
+
+  unsigned char vals[4] = {0, 0, 0, 0};
+  size_t count = 0;
+  for (size_t i = 0; i < dataLen; ++i) {
+    const char c = input[i];
+    int v = -1;
+    if (c >= 'A' && c <= 'Z') v = c - 'A';
+    else if (c >= 'a' && c <= 'z') v = c - 'a' + 26;
+    else if (c >= '0' && c <= '9') v = c - '0' + 52;
+    else if (c == '+') v = 62;
+    else if (c == '/') v = 63;
+    if (v < 0) return std::nullopt;
+
+    vals[count++] = static_cast<unsigned char>(v);
+    if (count == 4) {
+      out.push_back(static_cast<char>((vals[0] << 2) | (vals[1] >> 4)));
+      out.push_back(static_cast<char>(((vals[1] & 0x0F) << 4) | (vals[2] >> 2)));
+      out.push_back(static_cast<char>(((vals[2] & 0x03) << 6) | vals[3]));
+      count = 0;
+    }
+  }
+
+  if (count == 2) {
+    // 末 4 位必须为 0（规范填充）
+    if ((vals[1] & 0x0F) != 0) return std::nullopt;
+    out.push_back(static_cast<char>((vals[0] << 2) | (vals[1] >> 4)));
+  } else if (count == 3) {
+    // 末 2 位必须为 0（规范填充）
+    if ((vals[2] & 0x03) != 0) return std::nullopt;
+    out.push_back(static_cast<char>((vals[0] << 2) | (vals[1] >> 4)));
+    out.push_back(static_cast<char>(((vals[1] & 0x0F) << 4) | (vals[2] >> 2)));
+  } else if (count != 0) {
+    return std::nullopt;
+  }
+  // 有填充时应与余数一致：2 个有效字符需 2 个 '='，3 个有效字符需 1 个 '='
+  if (padding > 0) {
+    const size_t expectedPadding = (dataLen % 4 == 2) ? 2 : 1;
+    if (padding != expectedPadding) return std::nullopt;
+  }
+  return out;
+}
+
 std::string fromUrlSafe(const std::string& input) {
   // 将 URL-safe Base64 字母表转换为标准 Base64
   std::string temp = utils::replaceAll(input, "-", "+");

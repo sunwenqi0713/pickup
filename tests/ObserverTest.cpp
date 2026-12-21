@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,8 @@ class TestObservable : public Observable {
     setChanged();
     notifyObservers();
   }
+  bool changed() const { return hasChanged(); }
+  void clear() { clearChanged(); }
 };
 
 class RecordingObserver : public Observer {
@@ -40,6 +43,11 @@ class RecordingObserver : public Observer {
   int callCount_ = 0;
   const Observable* lastObservable_ = nullptr;
   int lastValue_ = 0;
+};
+
+class ThrowingObserver : public Observer {
+ public:
+  void update(const Observable*, const ObserverArg*) override { throw std::runtime_error("observer failure"); }
 };
 
 }  // namespace
@@ -132,4 +140,24 @@ TEST(ObserverTest, RemovedObserverNotNotified) {
   observable->removeObserver(observer);
   observable->triggerNotify();
   EXPECT_EQ(observer->callCount_, 0);
+}
+
+TEST(ObserverTest, ThrowingObserverDoesNotBlockOthers) {
+  auto observable = std::make_shared<TestObservable>();
+  auto thrower = std::make_shared<ThrowingObserver>();
+  auto recorder = std::make_shared<RecordingObserver>();
+  observable->addObserver(thrower);
+  observable->addObserver(recorder);
+  observable->triggerChange();
+  EXPECT_THROW(observable->notifyObservers(), std::runtime_error);
+  EXPECT_EQ(recorder->callCount_, 1);
+}
+
+TEST(ObserverTest, ChangedFlagProtected) {
+  auto observable = std::make_shared<TestObservable>();
+  EXPECT_FALSE(observable->changed());
+  observable->triggerChange();
+  EXPECT_TRUE(observable->changed());
+  observable->clear();
+  EXPECT_FALSE(observable->changed());
 }

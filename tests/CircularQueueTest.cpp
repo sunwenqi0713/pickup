@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <atomic>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -13,6 +14,10 @@ TEST(CircularQueueTest, DefaultState) {
   EXPECT_FALSE(q.full());
   EXPECT_EQ(q.size(), 0);
   EXPECT_EQ(q.capacity(), 8);
+}
+
+TEST(CircularQueueTest, ZeroCapacityThrows) {
+  EXPECT_THROW(CircularQueue<int>(0), std::invalid_argument);
 }
 
 TEST(CircularQueueTest, EnqueueDequeue) {

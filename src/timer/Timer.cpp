@@ -1,6 +1,5 @@
 #include "pickup/timer/Timer.h"
 
-#include <cassert>
 #include <exception>
 #include <stdexcept>
 #include <thread>
@@ -13,12 +12,13 @@ TimerTask::~TimerTask() = default;
 Timer::Timer() : wakeUpTime_(std::chrono::steady_clock::time_point{}), worker_(&Timer::runLoop, this) {}
 
 Timer::~Timer() {
+  // 析构不得在工作线程执行：stop() 在此场景会抛异常，继续析构 joinable 的
+  // std::thread 将触发 terminate；这里显式终止以给出确定行为。
+  if (std::this_thread::get_id() == worker_.get_id()) {
+    std::terminate();
+  }
   if (worker_.joinable()) {
-    try {
-      stop();
-    } catch (...) {
-      // 析构函数不能抛异常
-    }
+    stop();
   }
 }
 
@@ -46,7 +46,7 @@ bool Timer::cancel(const TimerTaskPtr& task) noexcept {
 
 bool Timer::isScheduled(const TimerTaskPtr& task) const {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (destroyed_) {
+  if (destroyed_ || !task) {
     return false;
   }
   return tasks_.find(task) != tasks_.end();
@@ -55,9 +55,16 @@ bool Timer::isScheduled(const TimerTaskPtr& task) const {
 void Timer::addTask(const TimerTaskPtr& task, std::chrono::nanoseconds delay,
                     std::optional<std::chrono::nanoseconds> repeat, bool reschedule,
                     bool fixedRate) {
-  // 前置条件（调用方 bug）：延迟须非负且不致时间点溢出。以断言而非异常处理——
-  // 调试期即时暴露，release 期零开销。
-  assert(delay >= std::chrono::nanoseconds::zero() && "Timer: delay must be non-negative");
+  // 参数校验：非法输入统一抛出 std::invalid_argument（Debug/Release 行为一致）
+  if (!task) {
+    throw std::invalid_argument("Timer: task must not be null");
+  }
+  if (delay < std::chrono::nanoseconds::zero()) {
+    throw std::invalid_argument("Timer: delay must be non-negative");
+  }
+  if (repeat && *repeat <= std::chrono::nanoseconds::zero()) {
+    throw std::invalid_argument("Timer: repeat period must be greater than zero");
+  }
 
   std::lock_guard<std::mutex> lock(mutex_);
   if (destroyed_) {
@@ -65,9 +72,11 @@ void Timer::addTask(const TimerTaskPtr& task, std::chrono::nanoseconds delay,
   }
 
   const auto now = std::chrono::steady_clock::now();
+  const auto maxTime = std::chrono::steady_clock::time_point::max();
+  if (delay > maxTime - now) {
+    throw std::invalid_argument("Timer: delay too large, causes time_point overflow");
+  }
   const auto time = now + delay;
-  assert(!(delay > std::chrono::nanoseconds::zero() && time < now) &&
-         "Timer: delay too large, causes time_point overflow");
 
   // reschedule 允许重排已有任务，因此先移除旧条目再插入（插入必然成功）；
   // 其余情形下重复调度同一任务视为错误。
@@ -92,7 +101,10 @@ void Timer::addTask(const TimerTaskPtr& task, std::chrono::nanoseconds delay,
   }
 }
 
-void Timer::executeTask(const TimerTaskPtr& task) { task->run(); }
+void Timer::executeTask(const TimerTaskPtr& task) {
+  if (!task) return;
+  task->run();
+}
 
 // 默认吞掉任务异常（库不向任何流输出）；子类可重写以记录日志等。
 void Timer::onException(const TimerTaskPtr& /*task*/, std::exception_ptr /*error*/) noexcept {}
@@ -112,10 +124,18 @@ void Timer::runLoop() {
           auto p = tasks_.find(token.task);
           if (p != tasks_.end() && p->second == token.scheduledTime) {
             // fixed-rate 以上次计划时刻为基准（不受执行耗时影响，落后时靠后续补触发
-            // 追赶）；fixed-delay 以完成时刻为基准。
-            token.scheduledTime = token.fixedRate
-                                      ? token.scheduledTime + token.delay.value()
-                                      : std::chrono::steady_clock::now() + token.delay.value();
+            // 追赶）；fixed-delay 以完成时刻为基准。极端大周期可能导致时间点溢出，
+            // 此时钳制到 steady_clock 的最大时间点，避免未定义行为。
+            const auto maxTime = std::chrono::steady_clock::time_point::max();
+            const auto delay = token.delay.value();
+            if (token.fixedRate) {
+              token.scheduledTime = (delay > maxTime - token.scheduledTime)
+                                        ? maxTime
+                                        : token.scheduledTime + delay;
+            } else {
+              const auto base = std::chrono::steady_clock::now();
+              token.scheduledTime = (delay > maxTime - base) ? maxTime : base + delay;
+            }
             p->second = token.scheduledTime;
             tokens_.insert(token);
           }
@@ -170,7 +190,7 @@ void Timer::runLoop() {
 }
 
 bool Timer::cancelNoSync(const TimerTaskPtr& task) noexcept {
-  if (destroyed_) {
+  if (destroyed_ || !task) {
     return false;
   }
 

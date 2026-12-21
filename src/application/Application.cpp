@@ -8,10 +8,12 @@ namespace application {
 
 Application::Application(const std::string& name)
     : name_(name), signalHandler_(SignalHandler::getInstance()) {
-  signalHandler_.onShutdown([this]() { this->quit(); });
+  shutdownCallbackId_ = signalHandler_.onShutdown([this]() { this->quit(); });
 }
 
 Application::~Application() {
+  // 先注销信号回调，避免之后析构过程中仍有通过 this 调用 quit() 的路径
+  signalHandler_.removeShutdownCallback(shutdownCallbackId_);
   stop();
 }
 
@@ -126,12 +128,16 @@ void Application::waitForShutdown() {
   // 使用独立 shutdownMutex_，不阻塞组件管理操作（mutex_）
   std::unique_lock<std::mutex> lock(shutdownMutex_);
   while (running_.load()) {
-    // 每 100ms 检查一次系统信号（如 Ctrl+C）
-    shutdownCv_.wait_for(lock, std::chrono::milliseconds(100));
     if (signalHandler_.shouldShutdown()) {
+      // 在释放 shutdownMutex_ 后安全分发回调（回调中的 quit() 会重新加该锁）
+      lock.unlock();
+      signalHandler_.checkSignals();
+      lock.lock();
       running_ = false;
       break;
     }
+    // 每 100ms 检查一次系统信号（如 Ctrl+C）
+    shutdownCv_.wait_for(lock, std::chrono::milliseconds(100));
   }
   // 不在此处调用 stop()，由 run() 统一负责
 }

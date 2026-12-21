@@ -50,7 +50,9 @@ class Observable {
   /**
    * @brief 通知所有观察者，传递数据 arg
    * @param arg 传递给 Observer::update() 的参数
-   * @note 仅当 changed_ 为 true 时才会触发通知
+   * @note 仅当 changed_ 为 true 时才会触发通知；通知前在锁内对观察者集合做快照并
+   *       清除 changed_，随后在锁外逐个回调。所有观察者都会被通知：若某个回调抛出
+   *       异常，其余观察者仍会收到通知，全部通知完成后重新抛出首个捕获的异常。
    */
   void notifyObservers(const ObserverArg* arg);
 
@@ -58,14 +60,23 @@ class Observable {
   [[nodiscard]] size_t observerCount() const;
 
  protected:
-  /** @brief 检查 Observable 状态是否已变更 */
-  [[nodiscard]] bool hasChanged() const { return changed_; }
+  /** @brief 检查 Observable 状态是否已变更（线程安全） */
+  [[nodiscard]] bool hasChanged() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return changed_;
+  }
 
-  /** @brief 设置 Observable 状态为已变更 */
-  void setChanged() { changed_ = true; }
+  /** @brief 设置 Observable 状态为已变更（线程安全） */
+  void setChanged() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    changed_ = true;
+  }
 
-  /** @brief 清除 Observable 的已变更状态 */
-  void clearChanged() { changed_ = false; }
+  /** @brief 清除 Observable 的已变更状态（线程安全） */
+  void clearChanged() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    changed_ = false;
+  }
 
   mutable std::mutex mutex_;                ///< 保护 observers_ 的互斥锁
   std::set<std::shared_ptr<Observer>> observers_;  ///< 观察者集合

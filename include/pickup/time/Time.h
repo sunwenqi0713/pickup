@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "pickup/time/Timespan.h"
@@ -48,7 +49,7 @@ class Time {
    * @brief 从日历字段构造
    * @param year        年（1678–2262）
    * @param month       月（1–12）
-   * @param day         日（1–31）
+   * @param day         日（1–当月天数，按公历月份与闰年校验）
    * @param hour        时（0–23）
    * @param minute      分（0–59）
    * @param second      秒（0–59）
@@ -98,9 +99,13 @@ class Time {
   int     microsecond() const noexcept { return microsecond_; }  ///< 微秒（0–999）
   int     nanosecond()  const noexcept { return nanosecond_; }   ///< 纳秒（0–999）
 
-  /** @brief 将字段按 UTC 解释得到的时刻 */
+  /** @brief 将字段按 UTC 解释得到的时刻
+   *  @throws std::overflow_error 结果超出 int64 纳秒范围
+   */
   UtcTimestamp utcstamp() const;
-  /** @brief 将字段按本地时区解释得到的时刻 */
+  /** @brief 将字段按本地时区解释得到的时刻
+   *  @throws std::overflow_error 结果超出 int64 纳秒范围
+   */
   LocalTimestamp localstamp() const;
 
   /**
@@ -145,11 +150,21 @@ class Time {
   /**
    * @brief 解析 ISO-8601 字符串为绝对时刻（UtcTime）
    *
-   * 支持扩展格式 "2024-01-15T10:30:00[.fff][Z|±HH:MM]" 与紧凑格式
-   * "20240115T103000[.fff][Z|±HHMM]"。缺省时区视为 UTC。
-   * @note 小数秒按三位毫秒解析（fff）；解析失败或字段越界时返回 epoch。
+   * 支持扩展格式 "YYYY-MM-DDTHH:MM:SS[.fff...][Z|±HH|±HHMM|±HH:MM]" 与紧凑格式
+   * "YYYYMMDDTHHMMSS[.fff...][Z|±HH|±HHMM|±HH:MM]"。缺省时区视为 UTC。
+   * 小数秒支持 1–9 位，依次映射到毫秒/微秒/纳秒字段（不足 9 位右侧补 0）。
+   * 日期按公历月份与闰年校验（如 2024-02-31 非法），时区偏移范围为
+   * |HH| ≤ 23、MM ≤ 59，且整串必须被完整消费；任何失败均返回 epoch。
+   *
+   * @note 解析失败与合法 epoch 无法区分；需要区分时请使用 tryFromISO8601()。
    */
   static UtcTime fromISO8601(const std::string& iso8601);
+
+  /**
+   * @brief 严格解析 ISO-8601 字符串，失败返回 std::nullopt
+   * @see fromISO8601
+   */
+  static std::optional<UtcTime> tryFromISO8601(const std::string& iso8601);
 
   /** @brief epoch 日期时间（1970-01-01T00:00:00） */
   static Time epoch() { return Time(1970, 1, 1); }

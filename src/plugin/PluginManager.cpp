@@ -1,7 +1,8 @@
 #include "pickup/plugin/PluginManager.h"
 
 #include <filesystem>
-#include <iostream>
+#include <string_view>
+#include <utility>
 
 namespace pickup {
 namespace plugin {
@@ -16,57 +17,82 @@ static constexpr const char* kPluginExtension = ".so";
 
 PluginManager::~PluginManager() { destroyAll(); }
 
+void PluginManager::setErrorCallback(ErrorCallback callback) {
+  std::lock_guard<std::mutex> lock(callbackMutex_);
+  errorCallback_ = std::move(callback);
+}
+
+void PluginManager::reportError(std::string_view message) const {
+  ErrorCallback callback;
+  {
+    std::lock_guard<std::mutex> lock(callbackMutex_);
+    callback = errorCallback_;
+  }
+  if (callback) {
+    callback(message);
+  }
+}
+
 bool PluginManager::loadPlugin(const std::string& path) {
   using CreateFunc = Plugin* (*)();
   using DestroyFunc = void (*)(Plugin*);
 
   auto library = std::make_unique<utils::DynamicLibrary>();
   if (!library->load(path)) {
-    std::cerr << "[PluginManager] failed to load '" << path << "': "
-              << library->lastError() << "\n";
+    reportError("[PluginManager] failed to load '" + path + "': " + library->lastError());
     return false;
   }
 
   auto createFn = reinterpret_cast<CreateFunc>(library->getSymbol("createPlugin"));
   if (!createFn) {
-    std::cerr << "[PluginManager] symbol 'createPlugin' not found in '" << path << "'\n";
+    reportError("[PluginManager] symbol 'createPlugin' not found in '" + path + "'");
     return false;
   }
 
   auto destroyFn = reinterpret_cast<DestroyFunc>(library->getSymbol("destroyPlugin"));
   if (!destroyFn) {
-    std::cerr << "[PluginManager] symbol 'destroyPlugin' not found in '" << path << "'\n";
+    reportError("[PluginManager] symbol 'destroyPlugin' not found in '" + path + "'");
     return false;
   }
 
   Plugin* instance = createFn();
   if (!instance) {
-    std::cerr << "[PluginManager] createPlugin() returned nullptr for '" << path << "'\n";
+    reportError("[PluginManager] createPlugin() returned nullptr for '" + path + "'");
     return false;
   }
 
   std::string name = instance->name();
 
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (index_.find(name) != index_.end()) {
-    std::cerr << "[PluginManager] plugin '" << name << "' is already loaded\n";
+  bool duplicate = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    duplicate = index_.find(name) != index_.end();
+    if (!duplicate) {
+      // 动态库生命周期绑定到插件删除器：删除器先销毁插件实例，随后释放 lib（触发 dlclose）。
+      // 这样即使外部 shared_ptr 比管理器存活更久，也不会在已卸载的动态库上调用析构函数。
+      auto lib = std::shared_ptr<utils::DynamicLibrary>(std::move(library));
+      std::shared_ptr<Plugin> plugin(instance, [destroyFn, lib](Plugin* p) { destroyFn(p); });
+
+      auto [it, inserted] = index_.emplace(name, std::move(plugin));
+      if (inserted) {
+        try {
+          plugins_.push_back({std::move(name), it->second});
+        } catch (...) {
+          index_.erase(it);
+          throw;
+        }
+        return true;
+      }
+      duplicate = true;
+    }
+  }
+
+  // 重复名称：在释放内部锁后销毁实例并上报诊断
+  if (duplicate) {
     destroyFn(instance);
-    return false;
+    reportError("[PluginManager] plugin '" + name + "' is already loaded");
   }
-
-  // 动态库生命周期绑定到插件删除器：删除器先销毁插件实例，随后释放 lib（触发 dlclose）。
-  // 这样即使外部 shared_ptr 比管理器存活更久，也不会在已卸载的动态库上调用析构函数。
-  auto lib = std::shared_ptr<utils::DynamicLibrary>(std::move(library));
-  std::shared_ptr<Plugin> plugin(instance, [destroyFn, lib](Plugin* p) { destroyFn(p); });
-
-  auto [it, inserted] = index_.emplace(name, std::move(plugin));
-  if (!inserted) {
-    std::cerr << "[PluginManager] plugin '" << name << "' is already loaded\n";
-    return false;
-  }
-  // name 最后再移动，避免上面索引查询时使用已移空的字符串
-  plugins_.push_back({std::move(name), it->second});
-  return true;
+  return false;
 }
 
 void PluginManager::addPlugin(const std::string& name, std::shared_ptr<Plugin> plugin) {
@@ -96,19 +122,31 @@ bool PluginManager::loadPluginsFromDirectory(const std::string& dir) {
 }
 
 bool PluginManager::initializePlugins() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (initialized_) {
-    return true;
-  }
+  bool success = true;
+  std::string failedName;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (initialized_) {
+      return true;
+    }
 
-  for (auto& entry : plugins_) {
-    if (entry.plugin == nullptr || !entry.plugin->initialize()) {
-      std::cerr << "[PluginManager] plugin '" << entry.name << "' failed to initialize\n";
-      return false;
+    for (auto& entry : plugins_) {
+      if (entry.plugin == nullptr || !entry.plugin->initialize()) {
+        success = false;
+        failedName = entry.name;
+        break;
+      }
+    }
+
+    if (success) {
+      initialized_ = true;
     }
   }
 
-  initialized_ = true;
+  if (!success) {
+    reportError("[PluginManager] plugin '" + failedName + "' failed to initialize");
+    return false;
+  }
   return true;
 }
 

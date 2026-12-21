@@ -2,6 +2,7 @@
 
 #include <bitset>
 #include <type_traits>
+#include <utility>
 
 namespace pickup {
 namespace utils {
@@ -56,86 +57,88 @@ class Flags {
   typedef typename std::make_unsigned<typename std::underlying_type<TEnum>::type>::type type;
 
  public:
-  Flags() noexcept : value_(0) {}
-  Flags(type value) noexcept : value_(value) {}
-  Flags(TEnum value) noexcept : value_((type)value) {}
-  Flags(const Flags&) noexcept = default;
-  Flags(Flags&&) noexcept = default;
-  ~Flags() noexcept = default;
+  constexpr Flags() noexcept : value_(0) {}
+  constexpr Flags(type value) noexcept : value_(value) {}
+  constexpr Flags(TEnum value) noexcept : value_(static_cast<type>(value)) {}
+  constexpr Flags(const Flags&) noexcept = default;
+  constexpr Flags(Flags&&) noexcept = default;
+  constexpr ~Flags() noexcept = default;
 
-  Flags& operator=(type value) noexcept {
+  constexpr Flags& operator=(type value) noexcept {
     value_ = value;
     return *this;
   }
-  Flags& operator=(TEnum value) noexcept {
-    value_ = (type)value;
+  constexpr Flags& operator=(TEnum value) noexcept {
+    value_ = static_cast<type>(value);
     return *this;
   }
-  Flags& operator=(const Flags&) noexcept = default;
-  Flags& operator=(Flags&&) noexcept = default;
+  constexpr Flags& operator=(const Flags&) noexcept = default;
+  constexpr Flags& operator=(Flags&&) noexcept = default;
 
   /** @brief Is any flag set? */
-  explicit operator bool() const noexcept { return isset(); }
+  [[nodiscard]] constexpr explicit operator bool() const noexcept { return isset(); }
 
   /** @brief Is no flag set? */
-  bool operator!() const noexcept { return !isset(); }
+  [[nodiscard]] constexpr bool operator!() const noexcept { return !isset(); }
 
   /** @brief Reverse all flags */
-  Flags operator~() const noexcept { return Flags(~value_); }
+  [[nodiscard]] constexpr Flags operator~() const noexcept { return Flags(static_cast<type>(~value_)); }
 
   /** @brief Flags logical assign operators */
-  Flags& operator&=(const Flags& flags) noexcept {
+  constexpr Flags& operator&=(const Flags& flags) noexcept {
     value_ &= flags.value_;
     return *this;
   }
-  Flags& operator|=(const Flags& flags) noexcept {
+  constexpr Flags& operator|=(const Flags& flags) noexcept {
     value_ |= flags.value_;
     return *this;
   }
-  Flags& operator^=(const Flags& flags) noexcept {
+  constexpr Flags& operator^=(const Flags& flags) noexcept {
     value_ ^= flags.value_;
     return *this;
   }
 
   /** @brief Flags logical friend operators */
-  friend Flags operator&(const Flags& flags1, const Flags& flags2) noexcept {
-    return Flags(flags1.value_ & flags2.value_);
+  [[nodiscard]] friend constexpr Flags operator&(const Flags& flags1, const Flags& flags2) noexcept {
+    return Flags(static_cast<type>(flags1.value_ & flags2.value_));
   }
-  friend Flags operator|(const Flags& flags1, const Flags& flags2) noexcept {
-    return Flags(flags1.value_ | flags2.value_);
+  [[nodiscard]] friend constexpr Flags operator|(const Flags& flags1, const Flags& flags2) noexcept {
+    return Flags(static_cast<type>(flags1.value_ | flags2.value_));
   }
-  friend Flags operator^(const Flags& flags1, const Flags& flags2) noexcept {
-    return Flags(flags1.value_ ^ flags2.value_);
+  [[nodiscard]] friend constexpr Flags operator^(const Flags& flags1, const Flags& flags2) noexcept {
+    return Flags(static_cast<type>(flags1.value_ ^ flags2.value_));
   }
 
   /** @brief Flags comparison */
-  friend bool operator==(const Flags& flags1, const Flags& flags2) noexcept { return flags1.value_ == flags2.value_; }
-  friend bool operator!=(const Flags& flags1, const Flags& flags2) noexcept { return flags1.value_ != flags2.value_; }
+  [[nodiscard]] friend constexpr bool operator==(const Flags& flags1, const Flags& flags2) noexcept {
+    return flags1.value_ == flags2.value_;
+  }
+  [[nodiscard]] friend constexpr bool operator!=(const Flags& flags1, const Flags& flags2) noexcept {
+    return flags1.value_ != flags2.value_;
+  }
 
   /** @brief Convert to the enum value */
-  operator TEnum() const noexcept { return (TEnum)value_; }
+  [[nodiscard]] constexpr operator TEnum() const noexcept { return static_cast<TEnum>(value_); }
 
   /** @brief Is any flag set? */
-  bool isset() const noexcept { return (value_ != 0); }
+  [[nodiscard]] constexpr bool isset() const noexcept { return (value_ != 0); }
   /** @brief Is the given flag set? */
-  bool isset(type value) const noexcept { return (value_ & value) != 0; }
+  [[nodiscard]] constexpr bool isset(type value) const noexcept { return (value_ & value) != 0; }
   /** @brief Is the given flag set? */
-  bool isset(TEnum value) const noexcept { return (value_ & (type)value) != 0; }
+  [[nodiscard]] constexpr bool isset(TEnum value) const noexcept { return (value_ & static_cast<type>(value)) != 0; }
 
   /** @brief Get the enum value */
-  TEnum value() const noexcept { return (TEnum)value_; }
+  [[nodiscard]] constexpr TEnum value() const noexcept { return static_cast<TEnum>(value_); }
   /** @brief Get the underlying enum value */
-  type underlying() const noexcept { return value_; }
+  [[nodiscard]] constexpr type underlying() const noexcept { return value_; }
   /** @brief Get the bitset value */
-  std::bitset<sizeof(type) * 8> bitset() const noexcept { return {value_}; }
+  [[nodiscard]] std::bitset<sizeof(type) * 8> bitset() const noexcept { return {value_}; }
 
   /** @brief Swap two instances */
   void swap(Flags& flags) noexcept {
     using std::swap;
     swap(value_, flags.value_);
   }
-  template <typename UEnum>
-  friend void swap(Flags<UEnum>& flags1, Flags<UEnum>& flags2) noexcept;
 
  private:
   type value_;
@@ -149,21 +152,21 @@ inline void swap(Flags<TEnum>& flags1, Flags<TEnum>& flags2) noexcept {
 
 /** @brief Logical operators for enum-based flags */
 template <typename TEnum>
-constexpr auto operator&(TEnum value1, TEnum value2) noexcept ->
+[[nodiscard]] constexpr auto operator&(TEnum value1, TEnum value2) noexcept ->
     typename std::enable_if<IsEnumFlags<TEnum>::value, Flags<TEnum>>::type {
-  return Flags<TEnum>(value1) & value2;
+  return Flags<TEnum>(value1) & Flags<TEnum>(value2);
 }
 
 template <typename TEnum>
-constexpr auto operator|(TEnum value1, TEnum value2) noexcept ->
+[[nodiscard]] constexpr auto operator|(TEnum value1, TEnum value2) noexcept ->
     typename std::enable_if<IsEnumFlags<TEnum>::value, Flags<TEnum>>::type {
-  return Flags<TEnum>(value1) | value2;
+  return Flags<TEnum>(value1) | Flags<TEnum>(value2);
 }
 
 template <typename TEnum>
-constexpr auto operator^(TEnum value1, TEnum value2) noexcept ->
+[[nodiscard]] constexpr auto operator^(TEnum value1, TEnum value2) noexcept ->
     typename std::enable_if<IsEnumFlags<TEnum>::value, Flags<TEnum>>::type {
-  return Flags<TEnum>(value1) ^ value2;
+  return Flags<TEnum>(value1) ^ Flags<TEnum>(value2);
 }
 
 }  // namespace utils

@@ -80,10 +80,36 @@ TEST(CounterLatchTest, MultipleCountUp) {
   EXPECT_EQ(latch.getCount(), 0);
 }
 
-TEST(CounterLatchTest, WaitThrowsIfCalledTwice) {
+TEST(CounterLatchTest, WaitCanBeCalledRepeatedly) {
   CounterLatch latch;
-  latch.wait();
-  EXPECT_THROW(latch.wait(), std::runtime_error);
+  EXPECT_NO_THROW(latch.wait());
+  EXPECT_NO_THROW(latch.wait());
+  EXPECT_FALSE(latch.countUp());
+}
+
+TEST(CounterLatchTest, MultipleWaitersAllReturn) {
+  CounterLatch latch;
+  ASSERT_TRUE(latch.countUp());
+  constexpr int kWaiters = 3;
+  std::atomic<int> ready{0};
+  std::atomic<int> done{0};
+  std::vector<std::thread> waiters;
+  for (int i = 0; i < kWaiters; ++i) {
+    waiters.emplace_back([&]() {
+      ready.fetch_add(1);
+      latch.wait();
+      done.fetch_add(1);
+    });
+  }
+  while (ready.load() < kWaiters) {
+    std::this_thread::yield();
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  EXPECT_EQ(done.load(), 0);
+  latch.countDown();
+  for (auto& t : waiters) t.join();
+  EXPECT_EQ(done.load(), kWaiters);
+  EXPECT_FALSE(latch.countUp());
 }
 
 TEST(CounterLatchTest, ConcurrentCountUpAndWait) {

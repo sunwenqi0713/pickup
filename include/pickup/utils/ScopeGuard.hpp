@@ -56,19 +56,20 @@ template <typename F>
 }  // namespace utils
 }  // namespace pickup
 
-/** @brief 便利宏 */
-#define CONCAT_IMPL(a, b) a##b
-#define CONCAT(a, b) CONCAT_IMPL(a, b)
+/** @brief 便利宏（统一使用 PICKUP_ 前缀避免污染全局宏命名空间） */
+#define PICKUP_CONCAT_IMPL(a, b) a##b
+#define PICKUP_CONCAT(a, b) PICKUP_CONCAT_IMPL(a, b)
 
 /**
  * @brief 创建作用域保护对象，自动执行清理函数
  * @param cleanup_expr 清理表达式（lambda 或函数）
  *
  * 示例：
- *   SCOPE_GUARD([&]() { delete ptr; });
- *   SCOPE_GUARD([&]() { fclose(file); });
+ *   PICKUP_SCOPE_GUARD([&]() { delete ptr; });
+ *   PICKUP_SCOPE_GUARD([&]() { fclose(file); });
  */
-#define SCOPE_GUARD(cleanup_expr) auto CONCAT(scope_guard_, __LINE__) = pickup::utils::makeGuard(cleanup_expr)
+#define PICKUP_SCOPE_GUARD(cleanup_expr) \
+  auto PICKUP_CONCAT(pickup_scope_guard_, __LINE__) = pickup::utils::makeGuard(cleanup_expr)
 
 /**
  * @brief 创建具名作用域保护对象，可通过名称释放
@@ -76,8 +77,16 @@ template <typename F>
  * @param cleanup_expr 清理表达式
  *
  * 示例：
- *   NAMED_SCOPE_GUARD(guard, [&]() { resource.release(); });
+ *   PICKUP_NAMED_SCOPE_GUARD(guard, [&]() { resource.release(); });
  *   // ... 某些条件下提前释放
  *   guard.release();
  */
-#define NAMED_SCOPE_GUARD(name, cleanup_expr) auto name = pickup::utils::makeGuard(cleanup_expr)
+#define PICKUP_NAMED_SCOPE_GUARD(name, cleanup_expr) auto name = pickup::utils::makeGuard(cleanup_expr)
+
+/** @deprecated 兼容旧名称，请改用 PICKUP_ 前缀版本（后续版本移除） */
+#define CONCAT_IMPL(a, b) PICKUP_CONCAT_IMPL(a, b)
+#define CONCAT(a, b) PICKUP_CONCAT(a, b)
+/** @deprecated 兼容旧名称，请改用 PICKUP_SCOPE_GUARD */
+#define SCOPE_GUARD(cleanup_expr) PICKUP_SCOPE_GUARD(cleanup_expr)
+/** @deprecated 兼容旧名称，请改用 PICKUP_NAMED_SCOPE_GUARD */
+#define NAMED_SCOPE_GUARD(name, cleanup_expr) PICKUP_NAMED_SCOPE_GUARD(name, cleanup_expr)

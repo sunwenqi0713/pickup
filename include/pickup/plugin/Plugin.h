@@ -52,17 +52,22 @@ class Plugin {
 // =============================================================================
 
 #ifdef _WIN32
-#define PLUGIN_EXPORT __declspec(dllexport)
+#define PICKUP_PLUGIN_EXPORT __declspec(dllexport)
 #else
-#define PLUGIN_EXPORT __attribute__((visibility("default")))
+#define PICKUP_PLUGIN_EXPORT __attribute__((visibility("default")))
 #endif
 
-#define REGISTER_PLUGIN(PluginClass)                                      \
-  extern "C" {                                                            \
-  PLUGIN_EXPORT pickup::plugin::Plugin* createPlugin() {                 \
-    return new PluginClass();                                             \
-  }                                                                       \
-  PLUGIN_EXPORT void destroyPlugin(pickup::plugin::Plugin* plugin) {     \
-    delete plugin;                                                        \
-  }                                                                       \
+#define PICKUP_REGISTER_PLUGIN(PluginClass)                                  \
+  extern "C" {                                                               \
+  PICKUP_PLUGIN_EXPORT pickup::plugin::Plugin* createPlugin() {              \
+    return new PluginClass();                                                \
+  }                                                                          \
+  PICKUP_PLUGIN_EXPORT void destroyPlugin(pickup::plugin::Plugin* plugin) {  \
+    delete plugin;                                                           \
+  }                                                                          \
   }
+
+/** @deprecated 兼容旧名称，请改用 PICKUP_PLUGIN_EXPORT（后续版本移除） */
+#define PLUGIN_EXPORT PICKUP_PLUGIN_EXPORT
+/** @deprecated 兼容旧名称，请改用 PICKUP_REGISTER_PLUGIN（后续版本移除） */
+#define REGISTER_PLUGIN(PluginClass) PICKUP_REGISTER_PLUGIN(PluginClass)

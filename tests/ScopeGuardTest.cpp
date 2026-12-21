@@ -55,7 +55,7 @@ TEST(ScopeGuardTest, MultipleScopeGuards) {
 TEST(ScopeGuardTest, ScopeGuardMacro) {
   int flag = 0;
   {
-    SCOPE_GUARD([&]() { flag = 99; });
+    PICKUP_SCOPE_GUARD([&]() { flag = 99; });
     EXPECT_EQ(flag, 0);
   }
   EXPECT_EQ(flag, 99);
@@ -64,8 +64,22 @@ TEST(ScopeGuardTest, ScopeGuardMacro) {
 TEST(ScopeGuardTest, NamedScopeGuardMacro) {
   int flag = 0;
   {
-    NAMED_SCOPE_GUARD(guard, [&]() { flag = 88; });
+    PICKUP_NAMED_SCOPE_GUARD(guard, [&]() { flag = 88; });
     EXPECT_EQ(flag, 0);
+    guard.release();
+  }
+  EXPECT_EQ(flag, 0);
+}
+
+TEST(ScopeGuardTest, LegacyMacroAliases) {
+  int flag = 0;
+  {
+    SCOPE_GUARD([&]() { flag = 55; });
+  }
+  EXPECT_EQ(flag, 55);
+  flag = 0;
+  {
+    NAMED_SCOPE_GUARD(guard, [&]() { flag = 66; });
     guard.release();
   }
   EXPECT_EQ(flag, 0);

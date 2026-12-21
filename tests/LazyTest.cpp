@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
+#include <atomic>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "pickup/utils/Lazy.hpp"
 
@@ -65,4 +68,31 @@ TEST(LazyTest, SetFactoryAfterCreateDoesNothing) {
 TEST(LazyTest, LazyString) {
   Lazy<std::string> lazy([]() { return "expensive"; });
   EXPECT_EQ(lazy.getOrCreate(), "expensive");
+}
+
+TEST(LazyTest, GetIfCreatedReturnsCopy) {
+  Lazy<std::string> lazy([]() { return std::string("hello"); });
+  EXPECT_FALSE(lazy.getIfCreated().has_value());
+  lazy.getOrCreate();
+  auto copy = lazy.getIfCreated();
+  ASSERT_TRUE(copy.has_value());
+  EXPECT_EQ(*copy, "hello");
+  // 副本修改不影响缓存
+  copy->append(" world");
+  EXPECT_EQ(lazy.getOrCreate(), "hello");
+}
+
+TEST(LazyTest, ConcurrentGetOrCreateCallsFactoryOnce) {
+  std::atomic<int> calls{0};
+  Lazy<int> lazy([&]() {
+    calls.fetch_add(1);
+    return 42;
+  });
+  constexpr int kThreads = 8;
+  std::vector<std::thread> threads;
+  for (int i = 0; i < kThreads; ++i) {
+    threads.emplace_back([&]() { EXPECT_EQ(lazy.getOrCreate(), 42); });
+  }
+  for (auto& t : threads) t.join();
+  EXPECT_EQ(calls.load(), 1);
 }

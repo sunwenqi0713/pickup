@@ -18,7 +18,11 @@ TEST(UrlTest, EncodeNormalChars) {
 }
 
 TEST(UrlTest, EncodeSpace) {
-  EXPECT_EQ(url::encode("a b"), "a+b");
+  EXPECT_EQ(url::encode("a b"), "a%20b");
+}
+
+TEST(UrlTest, EncodePlus) {
+  EXPECT_EQ(url::encode("a+b"), "a%2Bb");
 }
 
 TEST(UrlTest, EncodeSpecialChars) {
@@ -34,8 +38,8 @@ TEST(UrlTest, Roundtrip) {
   EXPECT_EQ(decoded, input);
 }
 
-TEST(UrlTest, DecodePlusAsSpace) {
-  EXPECT_EQ(url::decode("a+b"), "a b");
+TEST(UrlTest, DecodePlusStaysPlus) {
+  EXPECT_EQ(url::decode("a+b"), "a+b");
 }
 
 TEST(UrlTest, DecodePercentEncoded) {
@@ -44,16 +48,37 @@ TEST(UrlTest, DecodePercentEncoded) {
   EXPECT_EQ(url::decode("%7a"), "z");
 }
 
-TEST(UrlTest, DecodeInvalidPercent) {
-  // hexToValue returns 0 for non-hex chars, so %XX decodes to null char
-  std::string expected("\0", 1);
-  EXPECT_EQ(url::decode("%XX"), expected);
+TEST(UrlTest, DecodeInvalidPercentKeepsLiteral) {
+  EXPECT_EQ(url::decode("%XX"), "%XX");
+  EXPECT_EQ(url::decode("%G1"), "%G1");
+  EXPECT_EQ(url::decode("abc%"), "abc%");
+  EXPECT_EQ(url::decode("%2"), "%2");
 }
 
-TEST(UrlTest, DecodePartialPercent) {
-  // hexToValue('G')=0, hexToValue('1')=1 => 0x01
-  std::string expected("\x01", 1);
-  EXPECT_EQ(url::decode("%G1"), expected);
+TEST(UrlTest, DecodeStrictValid) {
+  auto decoded = url::decodeStrict("a%20b%2Bc%7E");
+  ASSERT_TRUE(decoded.has_value());
+  EXPECT_EQ(*decoded, "a b+c~");
+  auto plus = url::decodeStrict("a+b");
+  ASSERT_TRUE(plus.has_value());
+  EXPECT_EQ(*plus, "a+b");
+}
+
+TEST(UrlTest, DecodeStrictRejectsMalformed) {
+  EXPECT_FALSE(url::decodeStrict("%GG").has_value());
+  EXPECT_FALSE(url::decodeStrict("%").has_value());
+  EXPECT_FALSE(url::decodeStrict("abc%").has_value());
+  EXPECT_FALSE(url::decodeStrict("%2").has_value());
+  EXPECT_FALSE(url::decodeStrict("%G1").has_value());
+}
+
+TEST(UrlTest, FormEncodeDecode) {
+  EXPECT_EQ(url::formEncode("a b+c"), "a+b%2Bc");
+  auto decoded = url::formDecode("a+b%2Bc");
+  ASSERT_TRUE(decoded.has_value());
+  EXPECT_EQ(*decoded, "a b+c");
+  EXPECT_FALSE(url::formDecode("a%GG").has_value());
+  EXPECT_FALSE(url::formDecode("a%").has_value());
 }
 
 TEST(UrlTest, CharsetRoundtrip) {

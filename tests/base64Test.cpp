@@ -73,3 +73,28 @@ TEST(Base64Test, RoundtripUrlSafe) {
   auto decoded = base64::decode(from_url);
   EXPECT_EQ(decoded, input);
 }
+
+TEST(Base64Test, DecodeStrictValid) {
+  auto hello = base64::decodeStrict("SGVsbG8=");
+  ASSERT_TRUE(hello.has_value());
+  EXPECT_EQ(*hello, "Hello");
+  auto empty = base64::decodeStrict("");
+  ASSERT_TRUE(empty.has_value());
+  EXPECT_TRUE(empty->empty());
+  auto binary = base64::decodeStrict(base64::encode(std::string("\0\xFF\x01", 3)));
+  ASSERT_TRUE(binary.has_value());
+  EXPECT_EQ(*binary, std::string("\0\xFF\x01", 3));
+}
+
+TEST(Base64Test, DecodeStrictRejectsInvalidInput) {
+  EXPECT_FALSE(base64::decodeStrict("YQ==garbage").has_value());
+  EXPECT_FALSE(base64::decodeStrict("TQ=").has_value());
+  EXPECT_FALSE(base64::decodeStrict("TQ===").has_value());
+  EXPECT_FALSE(base64::decodeStrict("====").has_value());
+  EXPECT_FALSE(base64::decodeStrict("TQ==\n").has_value());
+  EXPECT_FALSE(base64::decodeStrict("TR==").has_value());  // 非规范填充位
+}
+
+TEST(Base64Test, DecodeLenientKeepsPrefixBehavior) {
+  EXPECT_EQ(base64::decode("YQ==garbage"), "a");
+}

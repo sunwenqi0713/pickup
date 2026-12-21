@@ -142,7 +142,78 @@ TEST(ChannelTest, CloseWithDataRemaining) {
   EXPECT_TRUE(ch.send(2));
   ch.close();
   int val = 0;
-  // receive() returns false immediately once closed
+  // close 后禁止继续发送，但已入队数据仍可依次取出
+  EXPECT_FALSE(ch.send(3));
+  EXPECT_TRUE(ch.receive(val));
+  EXPECT_EQ(val, 1);
+  EXPECT_TRUE(ch.receive(val));
+  EXPECT_EQ(val, 2);
+  EXPECT_FALSE(ch.receive(val));
+  EXPECT_FALSE(ch.tryReceive(val));
+}
+
+TEST(ChannelTest, CloseKeepsRemainingForTryReceive) {
+  Channel<int> ch;
+  EXPECT_TRUE(ch.send(7));
+  ch.close();
+  int val = 0;
+  EXPECT_TRUE(ch.tryReceive(val));
+  EXPECT_EQ(val, 7);
+  EXPECT_FALSE(ch.tryReceive(val));
+}
+
+TEST(ChannelTest, BoundedTrySend) {
+  Channel<int> ch(1);
+  EXPECT_TRUE(ch.trySend(1));
+  EXPECT_FALSE(ch.trySend(2));
+  int val = 0;
+  EXPECT_TRUE(ch.tryReceive(val));
+  EXPECT_EQ(val, 1);
+  EXPECT_TRUE(ch.trySend(3));
+  EXPECT_TRUE(ch.receive(val));
+  EXPECT_EQ(val, 3);
+}
+
+TEST(ChannelTest, BoundedSendBlocksWhenFull) {
+  Channel<int> ch(1);
+  ASSERT_TRUE(ch.send(1));
+  std::atomic<bool> sent{false};
+  std::thread producer([&]() { sent.store(ch.send(2)); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  EXPECT_FALSE(sent.load());
+  int val = 0;
+  EXPECT_TRUE(ch.receive(val));
+  EXPECT_EQ(val, 1);
+  producer.join();
+  EXPECT_TRUE(sent.load());
+  EXPECT_TRUE(ch.receive(val));
+  EXPECT_EQ(val, 2);
+}
+
+TEST(ChannelTest, BoundedSendTimeout) {
+  Channel<int> ch(1);
+  ASSERT_TRUE(ch.send(1));
+  EXPECT_FALSE(ch.send(2, 10));
+  int val = 0;
+  EXPECT_TRUE(ch.receive(val));
+  EXPECT_EQ(val, 1);
+  EXPECT_TRUE(ch.send(2, 10));
+  EXPECT_TRUE(ch.receive(val));
+  EXPECT_EQ(val, 2);
+}
+
+TEST(ChannelTest, CloseUnblocksFullSender) {
+  Channel<int> ch(1);
+  ASSERT_TRUE(ch.send(1));
+  std::atomic<bool> sent{true};
+  std::thread producer([&]() { sent.store(ch.send(2)); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  ch.close();
+  producer.join();
+  EXPECT_FALSE(sent.load());
+  int val = 0;
+  EXPECT_TRUE(ch.receive(val));
+  EXPECT_EQ(val, 1);
   EXPECT_FALSE(ch.receive(val));
 }
 

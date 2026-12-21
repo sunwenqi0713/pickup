@@ -1,85 +1,79 @@
 #pragma once
 
-#include "pickup/utils/Result.hpp"
+#include <optional>
+#include <utility>
 
 namespace pickup {
 namespace utils {
 
 /**
- * @brief Result 类的简化版本，假设状态只有成功或失败两种。
+ * @brief 只表达成功/失败并携带成功值的结果类型
  *
- * 这个类专门用于只需要表示成功/失败的场景，
- * 相比通用的 Result<bool, Value> 提供更语义化的接口。
+ * 与通用 Result<Status, Value> 不同，本类不依赖状态码约定：
+ * - 成功：内部持有值（std::optional engaged）
+ * - 失败：内部不持有值
  *
- * @tparam Value 与结果关联的值的类型。
+ * @tparam Value 与成功结果关联的值的类型。
  */
 template <typename Value>
-class SuccessResult : public Result<bool, Value> {
+class SuccessResult {
  public:
   /**
    * @brief 创建成功结果并关联一个值。
-   *
    * @param value 要与结果关联的值。
    * @return 包含值的成功结果。
    */
-  inline static SuccessResult<Value> success(Value value);
+  [[nodiscard]] static SuccessResult success(Value value) {
+    return SuccessResult(std::move(value));
+  }
 
   /**
    * @brief 创建失败结果。
-   *
    * @return 失败结果（无关联值）。
    */
-  inline static SuccessResult<Value> failure();
+  [[nodiscard]] static SuccessResult failure() { return SuccessResult(); }
 
   /**
-   * @brief 构造函数，同时提供成功状态和值。
-   *
-   * @param succeeded 成功状态。true 表示成功，false 表示失败。
-   * @param value 要与结果关联的值。
+   * @brief 从成功状态与值构造（兼容旧接口）
+   * @param succeeded true 表示成功并持有 value；false 表示失败
+   * @param value     关联值（仅 succeeded 为 true 时保存）
    */
-  inline SuccessResult(bool succeeded, Value value);
+  SuccessResult(bool succeeded, Value value)
+      : value_(succeeded ? std::optional<Value>(std::move(value)) : std::nullopt) {}
+
+  SuccessResult(const SuccessResult&) = default;
+  SuccessResult(SuccessResult&&) noexcept = default;
+  SuccessResult& operator=(const SuccessResult&) = default;
+  SuccessResult& operator=(SuccessResult&&) noexcept = default;
 
   /**
    * @brief 检查结果状态是否为成功。
-   *
-   * 覆盖基类 isSuccess()：基类以 Status{} = false 为成功判断依据，
-   * 对 bool 类型语义反转，此处修正为直接返回 status()。
-   *
-   * @return 如果结果状态为成功则返回 true，否则返回 false。
+   * @return 成功（持有关联值）返回 true，否则返回 false。
    */
-  [[nodiscard]] bool isSuccess() const { return Result<bool, Value>::status(); }
+  [[nodiscard]] bool isSuccess() const noexcept { return value_.has_value(); }
 
- protected:
+  /** @brief 返回关联值（仅在成功时安全调用） */
+  [[nodiscard]] Value& value() { return *value_; }
+
+  /** @brief 返回关联值的常量引用（仅在成功时安全调用） */
+  [[nodiscard]] const Value& value() const { return *value_; }
+
   /**
-   * @brief 构造函数，仅提供成功状态。
-   * @details 注意：此构造函数为保护成员，因为失败结果不应该包含值。
-   *
-   * @param succeeded 成功状态。true 表示成功，false 表示失败。
+   * @brief 安全获取关联值，失败时返回默认值
+   * @param defaultValue 失败时返回的默认值
+   * @return 成功时返回关联值，失败时返回 defaultValue
    */
-  explicit inline SuccessResult(bool succeeded);
+  template <typename DefaultType>
+  [[nodiscard]] Value valueOr(DefaultType&& defaultValue) const {
+    return value_.has_value() ? *value_ : static_cast<Value>(std::forward<DefaultType>(defaultValue));
+  }
+
+ private:
+  explicit SuccessResult(Value value) : value_(std::move(value)) {}
+  SuccessResult() = default;
+
+  std::optional<Value> value_;
 };
-
-template <typename Value>
-SuccessResult<Value>::SuccessResult(bool succeeded) : Result<bool, Value>(succeeded) {}
-
-template <typename Value>
-SuccessResult<Value>::SuccessResult(bool succeeded, Value value)
-    : Result<bool, Value>(succeeded, std::move(value)) {}
-
-template <typename Value>
-bool SuccessResult<Value>::isSuccess() const {
-  return Result<bool, Value>::status();
-}
-
-template <typename Value>
-SuccessResult<Value> SuccessResult<Value>::failure() {
-  return SuccessResult(false);
-}
-
-template <typename Value>
-SuccessResult<Value> SuccessResult<Value>::success(Value value) {
-  return SuccessResult<Value>(true, std::move(value));
-}
 
 }  // namespace utils
 }  // namespace pickup

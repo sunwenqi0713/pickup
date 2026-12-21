@@ -33,6 +33,8 @@ class Lazy {
    *       创建完成后工厂函数会被清空以释放其捕获的资源；
    *       此后调用 setFactory() 无法触发重新创建，新工厂不会被执行。
    *       若需重置，请销毁并重建 Lazy<T> 对象。
+   *       返回的引用指向对象内部的稳定存储，在 Lazy 对象生命周期内保持有效；
+   *       调用方须保证对象本身在使用引用期间不被销毁。
    */
   const T& getOrCreate() {
     std::lock_guard<std::mutex> guard(mutex_);
@@ -44,10 +46,12 @@ class Lazy {
   }
 
   /**
-   * @brief 获取已创建的值（如果存在）
-   * @return 值的 optional 引用，未创建时为 nullopt
+   * @brief 获取已创建值的副本（如果存在）
+   * @return 值的 optional 副本，未创建时为 nullopt
+   * @note 按值返回，避免把受 mutex_ 保护的内部 optional 引用暴露给调用方产生数据竞争；
+   *       要求 T 可拷贝（不可拷贝类型请改用其他缓存方案）。
    */
-  const std::optional<T>& getIfCreated() const {
+  std::optional<T> getIfCreated() const {
     std::lock_guard<std::mutex> guard(mutex_);
     return value_;
   }

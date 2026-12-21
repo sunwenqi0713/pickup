@@ -74,6 +74,9 @@ namespace hex {
  * @param input     要解码的十六进制字符串
  * @param separator 字节间分隔符，默认为空格
  * @return 二进制数据，输入无效时返回 std::nullopt
+ * @note 解码前会移除所有 separator 字符，因此允许连续分隔符以及首尾分隔符
+ *       （例如 " AB  CD "）；移除后剩余字符必须为偶数长度且全为十六进制字符，
+ *       否则返回 std::nullopt。
  */
 [[nodiscard]] std::optional<std::vector<uint8_t>> decodeWithSeparator(const std::string& input,
                                                                        char separator = ' ');

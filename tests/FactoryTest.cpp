@@ -114,3 +114,15 @@ TEST(FactoryTest, CreateWithMultiBoundParameters) {
   ASSERT_NE(obj, nullptr);
   EXPECT_EQ(obj->type(), "hello:100");
 }
+
+TEST(FactoryTest, EnumClassIdentifier) {
+  enum class ProductId { A, B };
+  Factory<ProductId, ProductBase> factory;
+  factory.add(ProductId::A, []() { return std::make_unique<ProductA>(); });
+  EXPECT_TRUE(factory.contains(ProductId::A));
+  EXPECT_FALSE(factory.contains(ProductId::B));
+  auto obj = factory.create(ProductId::A);
+  ASSERT_NE(obj, nullptr);
+  EXPECT_EQ(obj->type(), "A");
+  EXPECT_EQ(factory.create(ProductId::B), nullptr);
+}

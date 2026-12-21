@@ -107,6 +107,29 @@ TEST(HexTest, DecodeWithSeparatorCustom) {
   ASSERT_EQ(result->size(), 3);
 }
 
+TEST(HexTest, DecodeWithSeparatorToleratesRepeatedAndEdgeSeparators) {
+  auto leading = hex::decodeWithSeparator(" AB  CD ");
+  ASSERT_TRUE(leading.has_value());
+  ASSERT_EQ(leading->size(), 2);
+  EXPECT_EQ((*leading)[0], 0xAB);
+  EXPECT_EQ((*leading)[1], 0xCD);
+
+  auto trailing = hex::decodeWithSeparator("AB:CD:", ':');
+  ASSERT_TRUE(trailing.has_value());
+  ASSERT_EQ(trailing->size(), 2);
+  EXPECT_EQ((*trailing)[0], 0xAB);
+  EXPECT_EQ((*trailing)[1], 0xCD);
+
+  auto onlySeparators = hex::decodeWithSeparator("   ");
+  ASSERT_TRUE(onlySeparators.has_value());
+  EXPECT_TRUE(onlySeparators->empty());
+}
+
+TEST(HexTest, DecodeWithSeparatorRejectsInvalidPayload) {
+  EXPECT_FALSE(hex::decodeWithSeparator("AB C").has_value());
+  EXPECT_FALSE(hex::decodeWithSeparator("AB GX").has_value());
+}
+
 TEST(HexTest, Roundtrip) {
   std::vector<uint8_t> original = {0x00, 0xFF, 0x12, 0x34, 0xAB, 0xCD};
   auto encoded = hex::encode(original);

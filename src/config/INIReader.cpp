@@ -2,12 +2,46 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <fstream>
-#include <iostream>
+#include <stdexcept>
 #include <string>
 
 namespace pickup {
 namespace config {
+
+namespace {
+
+std::string trimCopy(const std::string& s) {
+  const auto notSpace = [](unsigned char c) { return !std::isspace(c); };
+  auto begin = std::find_if(s.begin(), s.end(), notSpace);
+  auto end = std::find_if(s.rbegin(), s.rend(), notSpace).base();
+  if (begin >= end) return {};
+  return std::string(begin, end);
+}
+
+// 可选正负号后紧跟 0x/0X 视为十六进制
+bool hasHexPrefix(const std::string& s) {
+  size_t pos = 0;
+  if (pos < s.size() && (s[pos] == '+' || s[pos] == '-')) ++pos;
+  return s.size() >= pos + 2 && s[pos] == '0' && (s[pos + 1] == 'x' || s[pos + 1] == 'X');
+}
+
+// 统一数值解析：去除首尾空白后必须完整消费整个字符串，失败返回 nullopt
+template <typename T, typename Fn>
+std::optional<T> parseWhole(const std::string& raw, Fn&& parse) {
+  const std::string s = trimCopy(raw);
+  if (s.empty()) return std::nullopt;
+  size_t idx = 0;
+  try {
+    const T value = parse(s, &idx);
+    if (idx == s.size()) return value;
+  } catch (...) {
+  }
+  return std::nullopt;
+}
+
+}  // namespace
 
 INIReader::INIReader(const std::string& filename) {
   std::ifstream file(filename);
@@ -33,46 +67,40 @@ std::string INIReader::get(const std::string& section, const std::string& name,
 
 long INIReader::getInteger(const std::string& section, const std::string& name,
                            long default_value) const {
-  std::string valstr = get(section, name, "");
-  if (valstr.empty()) return default_value;
-  try {
-    size_t idx;
-    long n = std::stol(valstr, &idx, 0);
-    return idx > 0 ? n : default_value;
-  } catch (...) {
-    return default_value;
-  }
+  const std::string valstr = get(section, name, "");
+  const auto parsed = parseWhole<long>(valstr, [](const std::string& s, size_t* idx) {
+    return std::stol(s, idx, hasHexPrefix(s) ? 16 : 10);
+  });
+  return parsed.value_or(default_value);
 }
 
 double INIReader::getReal(const std::string& section, const std::string& name,
                           double default_value) const {
-  std::string valstr = get(section, name, "");
-  if (valstr.empty()) return default_value;
-  try {
-    size_t idx;
-    double n = std::stod(valstr, &idx);
-    return idx > 0 ? n : default_value;
-  } catch (...) {
-    return default_value;
-  }
+  const std::string valstr = get(section, name, "");
+  const auto parsed = parseWhole<double>(valstr, [](const std::string& s, size_t* idx) {
+    if (hasHexPrefix(s)) throw std::invalid_argument("hexadecimal real is not supported");
+    const double v = std::stod(s, idx);
+    if (!std::isfinite(v)) throw std::invalid_argument("non-finite real");
+    return v;
+  });
+  return parsed.value_or(default_value);
 }
 
 float INIReader::getFloat(const std::string& section, const std::string& name,
                           float default_value) const {
-  std::string valstr = get(section, name, "");
-  if (valstr.empty()) return default_value;
-  try {
-    size_t idx;
-    float n = std::stof(valstr, &idx);
-    return idx > 0 ? n : default_value;
-  } catch (...) {
-    return default_value;
-  }
+  const std::string valstr = get(section, name, "");
+  const auto parsed = parseWhole<float>(valstr, [](const std::string& s, size_t* idx) {
+    if (hasHexPrefix(s)) throw std::invalid_argument("hexadecimal real is not supported");
+    const float v = std::stof(s, idx);
+    if (!std::isfinite(v)) throw std::invalid_argument("non-finite real");
+    return v;
+  });
+  return parsed.value_or(default_value);
 }
 
 bool INIReader::getBoolean(const std::string& section, const std::string& name,
                            bool default_value) const {
-  std::string valstr = get(section, name, "");
+  std::string valstr = trimCopy(get(section, name, ""));
   std::transform(valstr.begin(), valstr.end(), valstr.begin(),
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   if (valstr == "true" || valstr == "yes" || valstr == "on" || valstr == "1")

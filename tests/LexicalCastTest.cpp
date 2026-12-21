@@ -124,3 +124,53 @@ TEST(LexicalCastTest, SameType) {
   ASSERT_TRUE(r.has_value());
   EXPECT_EQ(*r, 100);
 }
+
+TEST(LexicalCastTest, StringLiteralSource) {
+  auto toInt = lexicalCast<int>("123");
+  ASSERT_TRUE(toInt.has_value());
+  EXPECT_EQ(*toInt, 123);
+  auto toDouble = lexicalCast<double>("2.5");
+  ASSERT_TRUE(toDouble.has_value());
+  EXPECT_DOUBLE_EQ(*toDouble, 2.5);
+  auto toBool = lexicalCast<bool>("true");
+  ASSERT_TRUE(toBool.has_value());
+  EXPECT_TRUE(*toBool);
+  auto toStringValue = lexicalCast<std::string>("hello");
+  ASSERT_TRUE(toStringValue.has_value());
+  EXPECT_EQ(*toStringValue, "hello");
+  auto nullPtr = lexicalCast<int>(static_cast<const char*>(nullptr));
+  EXPECT_FALSE(nullPtr.has_value());
+}
+
+TEST(LexicalCastTest, EmptyFloatRejected) {
+  EXPECT_FALSE(lexicalCast<float>(std::string_view("")).has_value());
+  EXPECT_FALSE(lexicalCast<double>(std::string_view("")).has_value());
+  EXPECT_FALSE(lexicalCast<double>(std::string_view("abc")).has_value());
+}
+
+TEST(LexicalCastTest, PartialFloatRejected) {
+  EXPECT_FALSE(lexicalCast<double>(std::string_view("1.5abc")).has_value());
+  EXPECT_FALSE(lexicalCast<float>(std::string_view("1.5abc")).has_value());
+  EXPECT_FALSE(lexicalCast<int>(std::string_view("123abc")).has_value());
+}
+
+TEST(LexicalCastTest, WhitespaceRejected) {
+  EXPECT_FALSE(lexicalCast<int>(std::string_view(" 42")).has_value());
+  EXPECT_FALSE(lexicalCast<int>(std::string_view("42 ")).has_value());
+  EXPECT_FALSE(lexicalCast<double>(std::string_view(" 1.5")).has_value());
+  EXPECT_FALSE(lexicalCast<double>(std::string_view("1.5 ")).has_value());
+}
+
+TEST(LexicalCastTest, NonFiniteFloatRejected) {
+  EXPECT_FALSE(lexicalCast<double>(std::string_view("nan")).has_value());
+  EXPECT_FALSE(lexicalCast<double>(std::string_view("inf")).has_value());
+  EXPECT_FALSE(lexicalCast<float>(std::string_view("-inf")).has_value());
+}
+
+TEST(LexicalCastTest, NonNullTerminatedFloatView) {
+  const std::string backing = "12.5xyz";
+  std::string_view sv(backing.data(), 4);  // "12.5"
+  auto r = lexicalCast<double>(sv);
+  ASSERT_TRUE(r.has_value());
+  EXPECT_DOUBLE_EQ(*r, 12.5);
+}

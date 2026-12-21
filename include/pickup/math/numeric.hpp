@@ -61,8 +61,7 @@ template <typename T>
  * @return value == 0 时返回 true
  */
 template <typename T>
-[[nodiscard]] bool EqualZero(T value) noexcept {
-  static_assert(std::is_integral<T>::value, "Integral required.");
+[[nodiscard]] typename std::enable_if<std::is_integral<T>::value, bool>::type EqualZero(T value) noexcept {
   return value == 0;
 }
 
@@ -118,6 +117,7 @@ template <typename T>
  */
 template <typename T>
 [[nodiscard]] T FitIn(T value, T lower, T upper) {
+  static_assert(std::is_arithmetic<T>::value, "Arithmetic required.");
   if (lower > upper) {
     throw std::invalid_argument("FitIn: lower > upper");
   }
@@ -128,13 +128,18 @@ template <typename T>
 
 /**
  * @brief 获取数值符号
- * @tparam T 数值类型
+ * @tparam T 算术类型
  * @param value 输入值
- * @return value ≥ 0 时返回 1，value < 0 时返回 -1
+ * @return value < 0 或浮点负零（-0.0）返回 -1，其余返回 1
  */
 template <typename T>
 [[nodiscard]] T Sign(const T& value) noexcept {
-  return std::signbit(value) ? -1 : 1;
+  static_assert(std::is_arithmetic<T>::value, "Arithmetic required.");
+  if constexpr (std::is_floating_point<T>::value) {
+    return std::signbit(value) ? static_cast<T>(-1) : static_cast<T>(1);
+  } else {
+    return value < 0 ? static_cast<T>(-1) : static_cast<T>(1);
+  }
 }
 
 }  // namespace math

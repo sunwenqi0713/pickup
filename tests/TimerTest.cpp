@@ -1,8 +1,11 @@
 #include <gtest/gtest.h>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <memory>
+#include <stdexcept>
 #include <thread>
+#include <vector>
 
 #include "pickup/timer/Timer.h"
 
@@ -92,11 +95,39 @@ TEST(TimerTest, IsScheduled) {
   EXPECT_FALSE(timer.isScheduled(task));
 }
 
-TEST(TimerTest, NegativeDelayDoesNotThrow) {
+TEST(TimerTest, NegativeDelayThrows) {
   Timer timer;
-  // negative delay is checked by assert (debug-only), no exception
-  EXPECT_NO_THROW(
-      timer.schedule([] {}, std::chrono::milliseconds(-1)));
+  EXPECT_THROW(timer.schedule([] {}, std::chrono::milliseconds(-1)), std::invalid_argument);
+  auto task = std::make_shared<TimerTaskAdapter>([] {});
+  EXPECT_THROW(timer.schedule(task, std::chrono::milliseconds(-5)), std::invalid_argument);
+  EXPECT_THROW(timer.reschedule(task, std::chrono::milliseconds(-5)), std::invalid_argument);
+}
+
+TEST(TimerTest, ZeroOrNegativePeriodThrows) {
+  Timer timer;
+  auto task = std::make_shared<TimerTaskAdapter>([] {});
+  EXPECT_THROW(timer.scheduleRepeated(task, std::chrono::milliseconds(0)), std::invalid_argument);
+  EXPECT_THROW(timer.scheduleAtFixedRate(task, std::chrono::milliseconds(0)), std::invalid_argument);
+  EXPECT_THROW(timer.scheduleRepeated(task, std::chrono::milliseconds(-1)), std::invalid_argument);
+  EXPECT_THROW(timer.scheduleAtFixedRate(task, std::chrono::milliseconds(-1)), std::invalid_argument);
+}
+
+TEST(TimerTest, NullTaskThrows) {
+  Timer timer;
+  EXPECT_THROW(timer.schedule(TimerTaskPtr{}, std::chrono::milliseconds(1)), std::invalid_argument);
+  EXPECT_THROW(timer.reschedule(TimerTaskPtr{}, std::chrono::milliseconds(1)), std::invalid_argument);
+  EXPECT_THROW(timer.scheduleRepeated(TimerTaskPtr{}, std::chrono::milliseconds(1)), std::invalid_argument);
+  EXPECT_THROW(timer.scheduleAtFixedRate(TimerTaskPtr{}, std::chrono::milliseconds(1)), std::invalid_argument);
+  EXPECT_FALSE(timer.isScheduled(nullptr));
+  EXPECT_FALSE(timer.cancel(nullptr));
+}
+
+TEST(TimerTest, EmptyFunctionThrows) {
+  Timer timer;
+  std::function<void()> empty;
+  EXPECT_THROW(timer.schedule(empty, std::chrono::milliseconds(1)), std::invalid_argument);
+  EXPECT_THROW(timer.scheduleRepeated(empty, std::chrono::milliseconds(1)), std::invalid_argument);
+  EXPECT_THROW(timer.scheduleAtFixedRate(empty, std::chrono::milliseconds(1)), std::invalid_argument);
 }
 
 TEST(TimerTest, DoubleScheduleThrows) {

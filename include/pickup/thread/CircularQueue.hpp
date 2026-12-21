@@ -2,6 +2,7 @@
 
 #include <condition_variable>
 #include <mutex>
+#include <stdexcept>
 #include <vector>
 
 namespace pickup {
@@ -18,10 +19,15 @@ class CircularQueue {
  public:
   /**
    * @brief 构造函数
-   * @param capacity 队列容量
+   * @param capacity 队列容量（必须大于 0）
+   * @throws std::invalid_argument capacity == 0
    */
   explicit CircularQueue(size_t capacity)
-      : buffer_(capacity), capacity_(capacity), head_(0), tail_(0), count_(0), closed_(false) {}
+      : buffer_(capacity), capacity_(capacity), head_(0), tail_(0), count_(0), closed_(false) {
+    if (capacity == 0) {
+      throw std::invalid_argument("CircularQueue: capacity must be greater than 0");
+    }
+  }
 
   CircularQueue(const CircularQueue&) = delete;
   CircularQueue& operator=(const CircularQueue&) = delete;
@@ -143,6 +149,9 @@ class CircularQueue {
 
   /**
    * @brief 关闭队列，唤醒所有等待线程
+   * @note 关闭语义：不再接受入队（enqueue/tryEnqueue 返回 false）；
+   *       队列中尚未取出的元素仍可继续通过 dequeue/tryDequeue 取出，
+   *       排空后 dequeue 返回 false。
    */
   void close() {
     std::lock_guard<std::mutex> lock(mutex_);

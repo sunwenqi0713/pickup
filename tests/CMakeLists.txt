@@ -53,6 +53,7 @@ set(TEST_SOURCES
     TimezoneTest.cpp
     TimerTest.cpp
     urlTest.cpp
+    UtilsCompileTest.cpp
 )
 
 add_executable(${PROJECT_NAME}_test ${TEST_SOURCES})

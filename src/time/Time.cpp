@@ -3,8 +3,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
+#include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 
 namespace pickup {
@@ -27,6 +30,31 @@ constexpr const char* kWeekdayLong[] = {"Sunday",   "Monday", "Tuesday", "Wednes
 
 bool isLeapYear(int year) noexcept {
   return (year % 400 == 0) || ((year % 100 != 0) && (year % 4 == 0));
+}
+
+int daysInMonth(int year, int month) noexcept {
+  static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if (month < 1 || month > 12) return 0;
+  if (month == 2 && isLeapYear(year)) return 29;
+  return kDays[month - 1];
+}
+
+// 将秒与亚秒分量合成为纳秒时间戳，越界抛出 overflow_error
+int64_t checkedTimestampNs(time_t seconds, int millisecond, int microsecond, int nanosecond) {
+  constexpr int64_t kNsPerSecond = 1000000000LL;
+  const int64_t sec = static_cast<int64_t>(seconds);
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
+  if (sec > kMax / kNsPerSecond || sec < kMin / kNsPerSecond) {
+    throw std::overflow_error("Time: timestamp out of int64 nanosecond range");
+  }
+  const int64_t base = sec * kNsPerSecond;
+  const int64_t sub = static_cast<int64_t>(millisecond) * 1000000LL +
+                      static_cast<int64_t>(microsecond) * 1000LL + nanosecond;
+  if (base > kMax - sub) {
+    throw std::overflow_error("Time: timestamp out of int64 nanosecond range");
+  }
+  return base + sub;
 }
 
 // Sakamoto 算法，返回 0–6（0 = 周日）
@@ -145,7 +173,7 @@ Time::Time(int year, int month, int day, int hour, int minute, int second,
            int millisecond, int microsecond, int nanosecond) {
   validateComponent(year >= kMinYear && year <= kMaxYear, "Year is out of representable range [1678, 2262]!");
   validateComponent(month >= 1 && month <= 12, "Month value is limited in range from 1 to 12!");
-  validateComponent(day >= 1 && day <= 31, "Day value is limited in range from 1 to 31!");
+  validateComponent(day >= 1 && day <= daysInMonth(year, month), "Day is out of range for the given month!");
   validateComponent(hour >= 0 && hour <= 23, "Hour value is limited in range from 0 to 23!");
   validateComponent(minute >= 0 && minute <= 59, "Minute value is limited in range from 0 to 59!");
   validateComponent(second >= 0 && second <= 59, "Second value is limited in range from 0 to 59!");
@@ -190,18 +218,14 @@ UtcTimestamp Time::utcstamp() const {
 #else
   const time_t seconds = timegm(&t);
 #endif
-  const int64_t ns = static_cast<int64_t>(seconds) * 1000000000ll +
-                     static_cast<int64_t>(millisecond_) * 1000000ll +
-                     static_cast<int64_t>(microsecond_) * 1000ll + nanosecond_;
+  const int64_t ns = checkedTimestampNs(seconds, millisecond_, microsecond_, nanosecond_);
   return UtcTimestamp(Timestamp(ns));
 }
 
 LocalTimestamp Time::localstamp() const {
   std::tm t = toTm(year_, month_, day_, hour_, minute_, second_);
   const time_t seconds = std::mktime(&t);
-  const int64_t ns = static_cast<int64_t>(seconds) * 1000000000ll +
-                     static_cast<int64_t>(millisecond_) * 1000000ll +
-                     static_cast<int64_t>(microsecond_) * 1000ll + nanosecond_;
+  const int64_t ns = checkedTimestampNs(seconds, millisecond_, microsecond_, nanosecond_);
   return LocalTimestamp(Timestamp(ns));
 }
 
@@ -266,53 +290,133 @@ std::string Time::getWeekdayName(int day, bool abbreviated) {
   return abbreviated ? kWeekdayShort[index] : kWeekdayLong[index];
 }
 
-UtcTime Time::fromISO8601(const std::string& iso) {
-  int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0, millisecond = 0;
-  bool parsed = false;
+std::optional<UtcTime> Time::tryFromISO8601(const std::string& iso) {
+  const std::string_view s(iso);
+  size_t pos = 0;
 
-  // 扩展格式：2024-01-15T10:30:00[.123]
-  if (std::sscanf(iso.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d.%3d",
-                  &year, &month, &day, &hour, &minute, &second, &millisecond) >= 6 ||
-      std::sscanf(iso.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d",
-                  &year, &month, &day, &hour, &minute, &second) >= 6) {
-    parsed = true;
-  }
-  // 紧凑格式：20240115T103000[.123]
-  if (!parsed &&
-      (std::sscanf(iso.c_str(), "%4d%2d%2dT%2d%2d%2d.%3d",
-                   &year, &month, &day, &hour, &minute, &second, &millisecond) >= 6 ||
-       std::sscanf(iso.c_str(), "%4d%2d%2dT%2d%2d%2d",
-                   &year, &month, &day, &hour, &minute, &second) >= 6)) {
-    parsed = true;
-  }
-
+  auto parseDigits = [&s](size_t& p, size_t count, int& out) -> bool {
+    if (p + count > s.size()) return false;
+    int value = 0;
+    for (size_t i = 0; i < count; ++i) {
+      const char c = s[p + i];
+      if (c < '0' || c > '9') return false;
+      value = value * 10 + (c - '0');
+    }
+    p += count;
+    out = value;
+    return true;
+  };
+  auto expectChar = [&s](size_t& p, char expected) -> bool {
+    if (p >= s.size() || s[p] != expected) return false;
+    ++p;
+    return true;
+  };
   const auto inRange = [](int v, int lo, int hi) { return v >= lo && v <= hi; };
-  if (!parsed || !inRange(year, kMinYear, kMaxYear) || !inRange(month, 1, 12) ||
-      !inRange(day, 1, 31) || !inRange(hour, 0, 23) || !inRange(minute, 0, 59) ||
-      !inRange(second, 0, 59) || !inRange(millisecond, 0, 999)) {
-    return UtcTime(Timestamp(Timestamp::epoch()));
+
+  int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+
+  // 扩展格式 YYYY-MM-DDTHH:MM:SS 或紧凑格式 YYYYMMDDTHHMMSS
+  const bool extended = (s.size() >= 5 && s[4] == '-');
+  if (!parseDigits(pos, 4, year)) return std::nullopt;
+  if (extended) {
+    if (!expectChar(pos, '-')) return std::nullopt;
+    if (!parseDigits(pos, 2, month)) return std::nullopt;
+    if (!expectChar(pos, '-')) return std::nullopt;
+    if (!parseDigits(pos, 2, day)) return std::nullopt;
+    if (!expectChar(pos, 'T')) return std::nullopt;
+    if (!parseDigits(pos, 2, hour)) return std::nullopt;
+    if (!expectChar(pos, ':')) return std::nullopt;
+    if (!parseDigits(pos, 2, minute)) return std::nullopt;
+    if (!expectChar(pos, ':')) return std::nullopt;
+    if (!parseDigits(pos, 2, second)) return std::nullopt;
+  } else {
+    if (!parseDigits(pos, 2, month)) return std::nullopt;
+    if (!parseDigits(pos, 2, day)) return std::nullopt;
+    if (!expectChar(pos, 'T')) return std::nullopt;
+    if (!parseDigits(pos, 2, hour)) return std::nullopt;
+    if (!parseDigits(pos, 2, minute)) return std::nullopt;
+    if (!parseDigits(pos, 2, second)) return std::nullopt;
   }
 
-  // 将解析出的字段按 UTC 解释得到 ns，再根据字符串中的时区偏移回退到真正的 UTC
-  int64_t utcNs = UtcTime(year, month, day, hour, minute, second, millisecond).utcstamp().total();
+  // 小数秒：.1 ~ .9 位，右侧补 0 到 9 位后映射到 ms/us/ns
+  int millisecond = 0, microsecond = 0, nanosecond = 0;
+  if (pos < s.size() && s[pos] == '.') {
+    ++pos;
+    const size_t start = pos;
+    while (pos < s.size() && s[pos] >= '0' && s[pos] <= '9') ++pos;
+    const size_t digits = pos - start;
+    if (digits == 0 || digits > 9) return std::nullopt;
+    int frac = 0;
+    for (size_t i = 0; i < 9; ++i) {
+      const int digit = (i < digits) ? (s[start + i] - '0') : 0;
+      frac = frac * 10 + digit;
+    }
+    millisecond = frac / 1000000;
+    microsecond = (frac / 1000) % 1000;
+    nanosecond = frac % 1000;
+  }
 
-  const size_t tPos = iso.find('T');
-  if (tPos != std::string::npos) {
-    for (size_t i = tPos + 6; i < iso.size(); ++i) {
-      const char c = iso[i];
-      if (c == 'Z') break;
-      if (c == '+' || c == '-') {
-        int tzH = 0, tzM = 0;
-        const int sign = (c == '+') ? 1 : -1;
-        if (std::sscanf(iso.c_str() + i + 1, "%2d:%2d", &tzH, &tzM) < 1)
-          std::sscanf(iso.c_str() + i + 1, "%2d%2d", &tzH, &tzM);
-        utcNs -= static_cast<int64_t>(sign) * (tzH * 3600ll + tzM * 60ll) * 1000000000ll;
-        break;
+  // 时区：Z、±HH、±HHMM、±HH:MM；缺省视为 UTC
+  int offsetMinutes = 0;
+  if (pos < s.size()) {
+    const char c = s[pos++];
+    if (c == 'Z') {
+      if (pos != s.size()) return std::nullopt;
+    } else if (c == '+' || c == '-') {
+      const int sign = (c == '+') ? 1 : -1;
+      int offsetHour = 0, offsetMinute = 0;
+      if (!parseDigits(pos, 2, offsetHour)) return std::nullopt;
+      if (pos < s.size()) {
+        if (s[pos] == ':') {
+          ++pos;
+          if (!parseDigits(pos, 2, offsetMinute)) return std::nullopt;
+        } else {
+          if (!parseDigits(pos, 2, offsetMinute)) return std::nullopt;
+        }
       }
+      if (pos != s.size()) return std::nullopt;
+      if (offsetHour > 23 || offsetMinute > 59) return std::nullopt;
+      offsetMinutes = sign * (offsetHour * 60 + offsetMinute);
+    } else {
+      return std::nullopt;
     }
   }
 
-  return UtcTime(Timestamp(utcNs));
+  // 字段范围与公历日期合法性校验
+  if (!inRange(year, kMinYear, kMaxYear) || !inRange(month, 1, 12) ||
+      !inRange(day, 1, daysInMonth(year, month)) || !inRange(hour, 0, 23) ||
+      !inRange(minute, 0, 59) || !inRange(second, 0, 59)) {
+    return std::nullopt;
+  }
+
+  int64_t localNs = 0;
+  try {
+    localNs = UtcTime(year, month, day, hour, minute, second, millisecond, microsecond, nanosecond)
+                  .utcstamp()
+                  .total();
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+
+  // 本地时间减去时区偏移得到 UTC
+  const int64_t offsetNs = static_cast<int64_t>(offsetMinutes) * 60LL * 1000000000LL;
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
+  if (offsetNs > 0 && localNs < kMin + offsetNs) return std::nullopt;
+  if (offsetNs < 0 && localNs > kMax + offsetNs) return std::nullopt;
+  const int64_t utcNs = localNs - offsetNs;
+
+  UtcTime result{Timestamp(utcNs)};
+  if (result.year() < kMinYear || result.year() > kMaxYear) return std::nullopt;
+  return result;
+}
+
+UtcTime Time::fromISO8601(const std::string& iso) {
+  auto parsed = tryFromISO8601(iso);
+  if (!parsed.has_value()) {
+    return UtcTime(Timestamp(Timestamp::epoch()));
+  }
+  return *parsed;
 }
 
 void Time::swap(Time& other) noexcept {

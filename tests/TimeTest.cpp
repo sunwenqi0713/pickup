@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <chrono>
+#include <stdexcept>
 #include <string>
 
 #include "pickup/time/Time.h"
@@ -60,12 +61,23 @@ TEST(TimeTest, FieldOutOfRangeThrows) {
   EXPECT_THROW(Time(3000, 1, 1), std::invalid_argument);
   EXPECT_THROW(Time(1970, 13, 1), std::invalid_argument);
   EXPECT_THROW(Time(1970, 1, 32), std::invalid_argument);
+  EXPECT_THROW(Time(2024, 2, 30), std::invalid_argument);
+  EXPECT_THROW(Time(2023, 2, 29), std::invalid_argument);
+  EXPECT_THROW(Time(2024, 4, 31), std::invalid_argument);
+  EXPECT_NO_THROW(Time(2024, 2, 29));
+  EXPECT_NO_THROW(Time(2000, 2, 29));
+  EXPECT_THROW(Time(1900, 2, 29), std::invalid_argument);
   EXPECT_THROW(Time(1970, 1, 1, 24, 0, 0), std::invalid_argument);
   EXPECT_THROW(Time(1970, 1, 1, 0, 60, 0), std::invalid_argument);
   EXPECT_THROW(Time(1970, 1, 1, 0, 0, 60), std::invalid_argument);
   EXPECT_THROW(Time(1970, 1, 1, 0, 0, 0, 1000), std::invalid_argument);
   EXPECT_THROW(Time(1970, 1, 1, 0, 0, 0, 0, 1000), std::invalid_argument);
   EXPECT_THROW(Time(1970, 1, 1, 0, 0, 0, 0, 0, 1000), std::invalid_argument);
+}
+
+TEST(TimeTest, TimestampOverflowThrows) {
+  Time t(2262, 12, 31, 23, 59, 59);
+  EXPECT_THROW((void)t.utcstamp(), std::overflow_error);
 }
 
 // ============================================================
@@ -259,6 +271,60 @@ TEST(TimeTest, FromISO8601InvalidReturnsEpoch) {
   EXPECT_EQ(t.year(), 1970);
   EXPECT_EQ(t.month(), 1);
   EXPECT_EQ(t.day(), 1);
+}
+
+TEST(TimeTest, TryFromISO8601DistinguishesFailure) {
+  EXPECT_FALSE(Time::tryFromISO8601("not-a-date").has_value());
+  EXPECT_FALSE(Time::tryFromISO8601("2024-02-31T10:00:00Z").has_value());
+  EXPECT_FALSE(Time::tryFromISO8601("2023-02-29T00:00:00Z").has_value());
+  EXPECT_FALSE(Time::tryFromISO8601("2024-01-15T10:30:00Zgarbage").has_value());
+  EXPECT_FALSE(Time::tryFromISO8601("2024-01-15T10:30:00+24:00").has_value());
+  EXPECT_FALSE(Time::tryFromISO8601("2024-01-15T10:30:00+05:60").has_value());
+  EXPECT_FALSE(Time::tryFromISO8601("2024-01-15T10:30:00.").has_value());
+  EXPECT_FALSE(Time::tryFromISO8601("2024-01-15T10:30:00.1234567890Z").has_value());
+  EXPECT_TRUE(Time::tryFromISO8601("2024-02-29T00:00:00Z").has_value());
+  EXPECT_TRUE(Time::tryFromISO8601("2024-01-15T10:30:00").has_value());
+}
+
+TEST(TimeTest, FromISO8601OffsetForms) {
+  {
+    auto t = Time::fromISO8601("2024-01-15T10:30:00+05:30");
+    EXPECT_EQ(t.year(), 2024);
+    EXPECT_EQ(t.month(), 1);
+    EXPECT_EQ(t.day(), 15);
+    EXPECT_EQ(t.hour(), 5);
+    EXPECT_EQ(t.minute(), 0);
+  }
+  {
+    auto t = Time::fromISO8601("2024-01-15T10:30:00+0530");
+    EXPECT_EQ(t.hour(), 5);
+    EXPECT_EQ(t.minute(), 0);
+  }
+  {
+    auto t = Time::fromISO8601("20240115T103000+0530");
+    EXPECT_EQ(t.hour(), 5);
+    EXPECT_EQ(t.minute(), 0);
+  }
+  {
+    auto t = Time::fromISO8601("2024-01-15T10:30:00+05");
+    EXPECT_EQ(t.hour(), 5);
+    EXPECT_EQ(t.minute(), 30);
+  }
+  {
+    auto t = Time::fromISO8601("2024-01-15T10:30:00-08:00");
+    EXPECT_EQ(t.hour(), 18);
+    EXPECT_EQ(t.minute(), 30);
+  }
+}
+
+TEST(TimeTest, FromISO8601FractionalPrecision) {
+  auto t = Time::fromISO8601("2024-01-15T10:30:00.123456789Z");
+  EXPECT_EQ(t.millisecond(), 123);
+  EXPECT_EQ(t.microsecond(), 456);
+  EXPECT_EQ(t.nanosecond(), 789);
+  auto shortFrac = Time::fromISO8601("2024-01-15T10:30:00.5Z");
+  EXPECT_EQ(shortFrac.millisecond(), 500);
+  EXPECT_EQ(shortFrac.microsecond(), 0);
 }
 
 // ============================================================

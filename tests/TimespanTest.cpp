@@ -1,4 +1,6 @@
 #include <gtest/gtest.h>
+#include <cstdint>
+#include <limits>
 #include <string>
 
 #include "pickup/time/Timespan.h"
@@ -156,4 +158,14 @@ TEST(TimespanExTest, AssignmentFromInt64) {
   Timespan ts;
   ts = 5000000000LL;
   EXPECT_EQ(ts.seconds(), 5);
+}
+
+TEST(TimespanExTest, ToStringInt64MinDoesNotOverflow) {
+  const Timespan ts((std::numeric_limits<int64_t>::min)());
+  const std::string text = ts.toString();
+  ASSERT_FALSE(text.empty());
+  EXPECT_EQ(text.front(), '-');
+  const Timespan maxTs((std::numeric_limits<int64_t>::max)());
+  EXPECT_FALSE(maxTs.toString().empty());
+  EXPECT_EQ(maxTs.toString().rfind("106751d", 0), 0u);
 }

@@ -39,9 +39,14 @@ class TimerTaskAdapter final : public TimerTask {
  * cancel（这些接口在任务执行期间不持锁）；但【不可】在任务内调用 stop()。stop() 与
  * 析构应由单一拥有者线程执行，二者并发调用非安全。
  *
- * @note 所有调度接口的 delay/period 必须非负且不致时间点溢出——这是调用方须满足
- *       的前置条件，违反在调试期触发断言、release 期为未定义行为（不作为异常报告）。
- *       而"定时器已销毁""任务已重复调度"属可恢复的运行期错误，仍以异常报告。
+ * @note 所有调度接口的 delay/period 必须非负（重复任务的 period 必须大于 0），
+ *       且不得使时间点溢出；违反时抛出 std::invalid_argument。task 为空指针或
+ *       函数对象为空同样抛出 std::invalid_argument。
+ *       "定时器已销毁""任务已重复调度"也以异常报告。
+ *
+ * @warning 析构函数不得在定时任务（工作线程）内执行：检测到处于工作线程时会调用
+ *          std::terminate（与其他对象在工作线程内析构导致 joinable std::thread
+ *          析构的后果一致，但会立即显式终止）。
  */
 class Timer {
  public:
@@ -68,6 +73,7 @@ class Timer {
    */
   template <class Rep, class Period>
   TimerTaskPtr schedule(std::function<void()> func, const std::chrono::duration<Rep, Period>& delay) {
+    if (!func) throw std::invalid_argument("Timer: task function must not be empty");
     auto task = std::make_shared<TimerTaskAdapter>(std::move(func));
     schedule(task, delay);
     return task;
@@ -122,6 +128,7 @@ class Timer {
    */
   template <class Rep, class Period>
   TimerTaskPtr scheduleRepeated(std::function<void()> func, const std::chrono::duration<Rep, Period>& delay) {
+    if (!func) throw std::invalid_argument("Timer: task function must not be empty");
     auto task = std::make_shared<TimerTaskAdapter>(std::move(func));
     scheduleRepeated(task, delay);
     return task;
@@ -151,6 +158,7 @@ class Timer {
    */
   template <class Rep, class Period>
   TimerTaskPtr scheduleAtFixedRate(std::function<void()> func, const std::chrono::duration<Rep, Period>& period) {
+    if (!func) throw std::invalid_argument("Timer: task function must not be empty");
     auto task = std::make_shared<TimerTaskAdapter>(std::move(func));
     scheduleAtFixedRate(task, period);
     return task;

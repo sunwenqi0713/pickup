@@ -280,3 +280,39 @@ TEST(INIReaderTest, GetBooleanCaseInsensitive) {
   EXPECT_TRUE(reader.getBoolean("", "b", false));
   EXPECT_TRUE(reader.getBoolean("", "c", false));
 }
+
+TEST(INIReaderTest, PartialNumericParsingReturnsDefault) {
+  std::istringstream ss("i=123abc\nr=1.2x\nf=3.4y\nbool=maybe\n");
+  INIReader reader(ss);
+  EXPECT_EQ(reader.getInteger("", "i", -1), -1);
+  EXPECT_DOUBLE_EQ(reader.getReal("", "r", -1.5), -1.5);
+  EXPECT_FLOAT_EQ(reader.getFloat("", "f", -2.5f), -2.5f);
+  EXPECT_TRUE(reader.getBoolean("", "bool", true));
+  EXPECT_FALSE(reader.getBoolean("", "bool", false));
+}
+
+TEST(INIReaderTest, NumericParsingTrimsWhitespace) {
+  std::istringstream ss("i= 42 \nr= 2.5 \nf= 1.25 \n");
+  INIReader reader(ss);
+  EXPECT_EQ(reader.getInteger("", "i", -1), 42);
+  EXPECT_DOUBLE_EQ(reader.getReal("", "r", -1.0), 2.5);
+  EXPECT_FLOAT_EQ(reader.getFloat("", "f", -1.0f), 1.25f);
+}
+
+TEST(INIReaderTest, NumericOverflowReturnsDefault) {
+  std::istringstream ss("i=99999999999999999999\nr=1e999\nf=1e999\n");
+  INIReader reader(ss);
+  EXPECT_EQ(reader.getInteger("", "i", 7), 7);
+  EXPECT_DOUBLE_EQ(reader.getReal("", "r", 7.5), 7.5);
+  EXPECT_FLOAT_EQ(reader.getFloat("", "f", 8.5f), 8.5f);
+}
+
+TEST(INIReaderTest, HexOnlyForInteger) {
+  std::istringstream ss("i=0x10\nj=-0x10\nr=0x10\nf=0x10\nk=010\n");
+  INIReader reader(ss);
+  EXPECT_EQ(reader.getInteger("", "i", -1), 16);
+  EXPECT_EQ(reader.getInteger("", "j", -1), -16);
+  EXPECT_EQ(reader.getInteger("", "k", -1), 10);  // 十进制，不按八进制解释
+  EXPECT_DOUBLE_EQ(reader.getReal("", "r", -1.0), -1.0);
+  EXPECT_FLOAT_EQ(reader.getFloat("", "f", -2.0f), -2.0f);
+}

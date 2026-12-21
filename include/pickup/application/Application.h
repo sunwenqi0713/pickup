@@ -19,6 +19,9 @@ namespace application {
  * 提供组件化的应用生命周期管理，支持优雅关闭。
  * 采用事件驱动模式，组件自行管理各自的事件循环。
  *
+ * 本类属于可选扩展层：构造时向全局 SignalHandler 注册关机回调，析构时注销；
+ * SignalHandler 会改变进程级信号处理行为，并在退出时恢复安装前的处理器。
+ *
  * @code
  * Application app("MyApp");
  * app.addComponent<MyComponent>("comp1");
@@ -110,7 +113,8 @@ class Application {
    *
    * 仅通知 run() 中的等待循环退出，不直接停止组件。
    * 实际清理由 run() 在收到信号后调用 stop() 完成。
-   * 可安全地从信号处理函数或其他线程调用。
+   * 可从普通线程调用；内部使用互斥量与条件变量，不是异步信号安全函数，
+   * 请勿在信号处理函数中直接调用（信号处理函数仅设置原子标志）。
    *
    * @note 若未通过 run() 运行应用，请直接调用 stop()。
    */
@@ -142,6 +146,7 @@ class Application {
   std::condition_variable shutdownCv_; ///< 与 shutdownMutex_ 配合使用
 
   SignalHandler& signalHandler_;
+  SignalHandler::CallbackId shutdownCallbackId_{0};
 };
 
 }  // namespace application

@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "pickup/plugin/Plugin.h"
 #include "pickup/plugin/PluginManager.h"
@@ -149,4 +151,26 @@ TEST(PluginManagerTest, NullPluginIgnored) {
   mgr.addPlugin("null", nullptr);
   EXPECT_EQ(mgr.pluginCount(), 0);
   EXPECT_TRUE(mgr.initializePlugins());
+}
+
+TEST(PluginManagerTest, ErrorCallbackReceivesDiagnostics) {
+  PluginManager mgr;
+  std::vector<std::string> errors;
+  mgr.setErrorCallback([&](std::string_view msg) { errors.emplace_back(msg); });
+
+  EXPECT_FALSE(mgr.loadPlugin("C:\\nonexistent_dir_12345\\missing_plugin.dll"));
+  ASSERT_EQ(errors.size(), 1u);
+  EXPECT_NE(errors[0].find("failed to load"), std::string::npos);
+
+  auto plugin = std::make_shared<MockPlugin>("bad");
+  plugin->failInit_ = true;
+  mgr.addPlugin("bad", plugin);
+  EXPECT_FALSE(mgr.initializePlugins());
+  ASSERT_EQ(errors.size(), 2u);
+  EXPECT_NE(errors[1].find("bad"), std::string::npos);
+
+  // 注销回调后不再产生外部副作用
+  mgr.setErrorCallback(nullptr);
+  EXPECT_FALSE(mgr.initializePlugins());
+  EXPECT_EQ(errors.size(), 2u);
 }

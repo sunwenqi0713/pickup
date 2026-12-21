@@ -1,7 +1,6 @@
 #pragma once
 
 #include <functional>
-#include <iostream>
 #include <map>
 #include <memory>
 #include <string>
@@ -46,15 +45,14 @@ class Factory {
 
   /**
    * @brief 创建对象
-   * @param id 类型标识符
-   * @return 成功返回对象指针，失败返回 nullptr
+   * @param id 类型标识符（仅需支持 operator< 以用于 std::map，不要求可流输出）
+   * @return 成功返回对象指针，未注册返回 nullptr（库不向任何标准流输出）
    */
   std::unique_ptr<AbstractProduct> create(const IdentifierType& id) {
     auto iter = producers_.find(id);
     if (iter != producers_.end()) {
       return iter->second();
     }
-    std::cerr << "Factory creation failed for type: " << id << std::endl;
     return nullptr;
   }
 

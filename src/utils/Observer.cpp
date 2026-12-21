@@ -1,6 +1,6 @@
 #include "pickup/utils/Observer.h"
 
-#include <set>
+#include <exception>
 
 namespace pickup {
 namespace utils {
@@ -46,11 +46,22 @@ void Observable::notifyObservers(const ObserverArg* arg) {
     }
 
     snapshot = observers_;
-    clearChanged();
+    changed_ = false;
   }
 
+  // 锁外逐个回调；单个观察者异常不阻断其余观察者，全部通知后重抛首个异常
+  std::exception_ptr firstError;
   for (auto& o : snapshot) {
-    o->update(this, arg);
+    try {
+      o->update(this, arg);
+    } catch (...) {
+      if (!firstError) {
+        firstError = std::current_exception();
+      }
+    }
+  }
+  if (firstError) {
+    std::rethrow_exception(firstError);
   }
 }
 

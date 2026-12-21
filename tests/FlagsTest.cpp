@@ -254,3 +254,15 @@ TEST(FlagsTest, Uint8Flags) {
   EXPECT_FALSE(flags.isset(Uint8Flags::B));
   EXPECT_TRUE(flags.isset(Uint8Flags::C));
 }
+
+TEST(FlagsTest, ConstexprOperations) {
+  constexpr auto mask = MyFlags::One | MyFlags::Three;
+  static_assert(mask.underlying() == 5u);
+  static_assert(mask.isset(MyFlags::One));
+  static_assert(!mask.isset(MyFlags::Two));
+  constexpr Flags<MyFlags> f(MyFlags::One);
+  constexpr auto combined = f | Flags<MyFlags>(MyFlags::Two);
+  static_assert(combined.underlying() == 3u);
+  static_assert(!Flags<MyFlags>().isset());
+  SUCCEED();
+}
