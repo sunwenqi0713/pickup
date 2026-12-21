@@ -2,8 +2,11 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <future>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -157,4 +160,107 @@ TEST(TimerTest, StopTimer) {
   std::this_thread::sleep_for(std::chrono::milliseconds(50));
   // stop 后剩余任务可能已执行或丢弃
   EXPECT_NO_THROW(timer.stop());
+  EXPECT_THROW(timer.setExceptionHandler(nullptr), std::invalid_argument);
+}
+
+TEST(TimerTest, DestroyTimerInsideTask) {
+  auto timer = std::make_unique<Timer>();
+  auto finished = std::make_shared<std::promise<void>>();
+  auto future = finished->get_future();
+  timer->schedule([&timer, finished] {
+    timer.reset();  // 在工作线程内销毁 Timer：不得死锁或触发 terminate
+    finished->set_value();
+  }, std::chrono::milliseconds(0));
+  ASSERT_EQ(future.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+  EXPECT_EQ(timer, nullptr);
+  // 给工作线程退出时间；若发生 terminate/崩溃测试进程会直接失败
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+}
+
+TEST(TimerTest, DestroyTimerInsideRepeatingTask) {
+  auto timer = std::make_unique<Timer>();
+  auto count = std::make_shared<std::atomic<int>>(0);
+  auto finished = std::make_shared<std::promise<void>>();
+  auto future = finished->get_future();
+  timer->scheduleRepeated([&timer, count, finished] {
+    if (count->fetch_add(1) == 0) {
+      timer.reset();
+      finished->set_value();
+    }
+  }, std::chrono::milliseconds(1));
+  ASSERT_EQ(future.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+  EXPECT_EQ(timer, nullptr);
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  EXPECT_EQ(count->load(), 1);  // 销毁后不得再续排重复任务
+}
+
+TEST(TimerTest, ExceptionHandlerReceivesError) {
+  Timer timer;
+  auto caught = std::make_shared<std::promise<std::string>>();
+  auto caughtFuture = caught->get_future();
+  timer.setExceptionHandler([caught](const TimerTaskPtr& task, std::exception_ptr error) {
+    try {
+      if (error) std::rethrow_exception(error);
+    } catch (const std::runtime_error& e) {
+      caught->set_value(std::string(task ? "has-task:" : "no-task:") + e.what());
+    }
+  });
+  auto task = timer.schedule([] { throw std::runtime_error("boom"); }, std::chrono::milliseconds(0));
+  ASSERT_EQ(caughtFuture.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+  EXPECT_EQ(caughtFuture.get(), "has-task:boom");
+
+  // 异常任务不影响后续任务继续执行
+  auto later = std::make_shared<std::promise<void>>();
+  auto laterFuture = later->get_future();
+  timer.schedule([later] { later->set_value(); }, std::chrono::milliseconds(1));
+  ASSERT_EQ(laterFuture.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+  EXPECT_NE(task, nullptr);
+  EXPECT_NO_THROW(timer.stop());
+}
+
+TEST(TimerTest, ExceptionHandlerCanBeCleared) {
+  Timer timer;
+  std::atomic<int> handled{0};
+  timer.setExceptionHandler([&handled](const TimerTaskPtr&, std::exception_ptr) { ++handled; });
+  timer.setExceptionHandler(nullptr);  // 清空后忽略异常
+  auto later = std::make_shared<std::promise<void>>();
+  auto laterFuture = later->get_future();
+  timer.schedule([] { throw std::runtime_error("ignored"); }, std::chrono::milliseconds(0));
+  timer.schedule([later] { later->set_value(); }, std::chrono::milliseconds(1));
+  ASSERT_EQ(laterFuture.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+  EXPECT_EQ(handled.load(), 0);
+}
+
+TEST(TimerTest, StopFromTaskThrows) {
+  Timer timer;
+  auto result = std::make_shared<std::promise<bool>>();
+  auto future = result->get_future();
+  timer.schedule([&timer, result] {
+    try {
+      timer.stop();
+      result->set_value(false);
+    } catch (const std::runtime_error&) {
+      result->set_value(true);
+    }
+  }, std::chrono::milliseconds(0));
+  ASSERT_EQ(future.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+  EXPECT_TRUE(future.get());
+  EXPECT_NO_THROW(timer.stop());
+  EXPECT_NO_THROW(timer.stop());
+}
+
+TEST(TimerTest, DestructorWaitsForRunningTask) {
+  std::atomic<bool> finished{false};
+  auto started = std::make_shared<std::promise<void>>();
+  auto startedFuture = started->get_future();
+  {
+    Timer timer;
+    timer.schedule([started, &finished] {
+      started->set_value();
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      finished.store(true);
+    }, std::chrono::milliseconds(0));
+    ASSERT_EQ(startedFuture.wait_for(std::chrono::seconds(2)), std::future_status::ready);
+  }  // 析构必须等待正在执行的任务返回
+  EXPECT_TRUE(finished.load());
 }

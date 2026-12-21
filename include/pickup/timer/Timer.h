@@ -1,16 +1,11 @@
 #pragma once
 
 #include <chrono>
-#include <condition_variable>
 #include <exception>
 #include <functional>
-#include <map>
 #include <memory>
-#include <mutex>
 #include <optional>
-#include <set>
 #include <stdexcept>
-#include <thread>
 
 #include "pickup/utils/platform.h"
 #include "pickup/timer/TimerTask.h"
@@ -37,25 +32,44 @@ class TimerTaskAdapter final : public TimerTask {
  *
  * 线程与重入：所有任务在同一工作线程上【顺序】执行，单个慢任务会延后其它到期任务。
  * 可在任务内部安全调用 schedule/reschedule/scheduleRepeated/scheduleAtFixedRate/
- * cancel（这些接口在任务执行期间不持锁）；但【不可】在任务内调用 stop()。stop() 与
- * 析构应由单一拥有者线程执行，二者并发调用非安全。
+ * cancel（这些接口在任务执行期间不持锁）；也可在任务内销毁 Timer 对象（例如任务
+ * 捕获了 Timer 的拥有者并重置它）——工作线程只持有内部共享状态（Impl），不再访问
+ * Timer 对象；销毁后不再触发新任务，正在执行的任务返回后工作线程自行退出。
+ * 但【不可】在任务内调用 stop()（会等待自身退出，故抛出 std::runtime_error）。
  *
  * @note 所有调度接口的 delay/period 必须非负（重复任务的 period 必须大于 0），
  *       且不得使时间点溢出；违反时抛出 std::invalid_argument。task 为空指针或
  *       函数对象为空同样抛出 std::invalid_argument。
  *       "定时器已销毁""任务已重复调度"也以异常报告。
- *
- * @warning 析构函数不得在定时任务（工作线程）内执行：检测到处于工作线程时会调用
- *          std::terminate（与其他对象在工作线程内析构导致 joinable std::thread
- *          析构的后果一致，但会立即显式终止）。
+ * @note Timer 不可拷贝（工作线程与内部状态唯一归属一个 Timer 实例）；非多态类，
+ *       需自定义任务行为请通过 TimerTask 实现，异常处理通过 setExceptionHandler 设置。
  */
 class PICKUP_API Timer {
  public:
+  /**
+   * @brief 任务异常处理器
+   * @param task  抛出异常的任务
+   * @param error 捕获到的异常（可 std::rethrow_exception 后 catch 以获取详情）
+   * @note 在工作线程、锁外调用；不得抛出异常（否则 std::terminate）。默认未设置，
+   *       即吞掉任务异常，保证定时线程不因单个任务失败而中断。库本身不向任何流
+   *       输出，输出通道由使用方决定。
+   */
+  using ExceptionHandler = std::function<void(const TimerTaskPtr& task, std::exception_ptr error)>;
+
   Timer();
   ~Timer();
 
   Timer(const Timer&) = delete;
   Timer& operator=(const Timer&) = delete;
+
+  /**
+   * @brief 设置任务异常处理器（线程安全；传入空处理器即恢复为忽略异常）
+   * @param handler 异常处理器；在工作线程、锁外被调用
+   * @note 定时器已停止/销毁后调用抛出 std::invalid_argument。
+   *       已注册的处理器不会被 stop() 清空，以便处理停止期间正在执行的任务异常；
+   *       析构时释放。
+   */
+  void setExceptionHandler(ExceptionHandler handler);
 
   /**
    * @brief 停止定时器并等待工作线程退出
@@ -175,55 +189,15 @@ class PICKUP_API Timer {
   /** @brief 检查任务是否已调度 */
   bool isScheduled(const TimerTaskPtr& task) const;
 
- protected:
-  /**
-   * @brief 执行定时任务
-   * @param task 要执行的任务
-   * @note 子类可重写以自定义执行逻辑
-   */
-  virtual void executeTask(const TimerTaskPtr& task);
-
-  /**
-   * @brief 任务执行抛出异常时的处理钩子
-   * @param task  抛出异常的任务
-   * @param error 捕获到的异常（可 std::rethrow_exception 后 catch 以获取详情）
-   * @note 默认实现吞掉异常，保证定时线程不因单个任务失败而中断；子类可重写以
-   *       记录日志等。库本身不向任何流输出，输出通道由使用方决定。
-   * @warning 本钩子在定时线程、锁外调用，且【不得】抛出异常（否则 terminate）。
-   */
-  virtual void onException(const TimerTaskPtr& task, std::exception_ptr error) noexcept;
-
  private:
-  struct Token {
-    std::chrono::steady_clock::time_point scheduledTime;
-    std::optional<std::chrono::nanoseconds> delay;
-    TimerTaskPtr task;
-    bool fixedRate = false;  ///< true=固定频率(基于计划时刻)，false=固定延迟(基于完成时刻)
-
-    // 排序仅依据 (scheduledTime, task)，delay/fixedRate 不参与比较——cancelNoSync
-    // 据此可用默认的 delay/fixedRate 重建键来定位并删除条目。
-    bool operator<(const Token& other) const {
-      if (scheduledTime < other.scheduledTime) return true;
-      if (scheduledTime > other.scheduledTime) return false;
-      return task < other.task;
-    }
-  };
-
   // schedule/reschedule/scheduleRepeated/scheduleAtFixedRate 的公共实现：加锁校验、
   // 登记并按需唤醒。repeat 非空表示重复任务；reschedule 为 true 时先移除旧的同一
   // 任务；fixedRate 区分重复任务的重排基准。
   void addTask(const TimerTaskPtr& task, std::chrono::nanoseconds delay,
                std::optional<std::chrono::nanoseconds> repeat, bool reschedule, bool fixedRate);
-  void runLoop();
-  bool cancelNoSync(const TimerTaskPtr& task) noexcept;
 
-  mutable std::mutex mutex_;
-  std::condition_variable condition_;
-  std::set<Token> tokens_;
-  std::map<TimerTaskPtr, std::chrono::steady_clock::time_point> tasks_;
-  bool destroyed_{false};
-  std::chrono::steady_clock::time_point wakeUpTime_;
-  std::thread worker_;
+  struct Impl;
+  std::shared_ptr<Impl> impl_;
 };
 
 }  // namespace timer

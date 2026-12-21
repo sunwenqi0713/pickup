@@ -16,7 +16,7 @@
 - 编解码严格接口：`base64::decodeStrict()`、`url::decodeStrict()`、`url::formEncode()` / `url::formDecode()`；`hex::decodeWithSeparator()` 规则文档化。
 - 时间解析：`Time::tryFromISO8601()`，用于区分解析失败与合法 epoch。
 - 并发辅助：`Channel<T>` 有界容量构造与带超时的发送 `send(value, timeoutMs)`、`trySend()`；`CounterLatch` 多等待者完成态；关闭后允许排空剩余数据。
-- 诊断：`PluginManager::setErrorCallback()`，库不再向标准流输出；`Timer::onException()` 钩子。
+- 诊断：`PluginManager::setErrorCallback()`，库不再向标准流输出；`Timer::setExceptionHandler()` 任务异常处理器。
 - 构建选项：`PICKUP_ENABLE_PROTOBUF`（默认关闭且默认不安装 `ProtoBufConfig.hpp`）、`PICKUP_ENABLE_SANITIZERS`、`PICKUP_ENABLE_TSAN`、`PICKUP_ALLOW_GTEST_DOWNLOAD`。
 - 共享库导出：公开类与自由函数统一标注 `PICKUP_API`，由 CMake 按静态/共享构建定义导出/导入宏。
 - 工程化：安装包导出依赖 `find_dependency(Threads)` 与可选 `Protobuf`；`cmake/consumer/` 最小使用方工程；`cmake/toolchains/aarch64-linux-gnu.cmake`；GitHub Actions CI（Linux GCC/Clang、Windows MSVC 静态/共享、Sanitizer、交叉编译、安装后消费验证）。
@@ -41,7 +41,7 @@
 - **`Thread`**：工作线程按值持有线程名与回调，不再捕获 `Thread` 对象指针；析构时仍 `joinable()` 触发 `std::terminate()`（与 `std::thread` 一致）。
 - **`Event`**：`wait` 区分 `TIMEOUT_INFINITE` 无限等待、`TIMEOUT_IMMEDIATE` 立即检查与有限超时；其他负数超时抛 `std::invalid_argument`；`reset()` 持锁。
 - **`ThreadPool`**：统一互斥量保护生命周期与任务队列；`stop()` 丢弃未执行任务、支持停止后重新启动；工作线程内调用 `stop()` 抛 `std::logic_error`；任务异常被捕获并通过 `future` 传递。
-- **`Timer`**：非法延迟、零/负重复周期、空任务统一抛 `std::invalid_argument`（Debug/Release 一致）；时间点溢出检查并钳制续排；工作线程内析构触发 `std::terminate()`；执行前判空。
+- **`Timer`**：内部状态与工作线程收敛为共享 `Impl`，工作线程不再捕获 `Timer` 对象，支持在任务内安全销毁 `Timer`（当前任务返回后工作线程自行退出）；非法延迟、零/负重复周期、空任务统一抛 `std::invalid_argument`（Debug/Release 一致）；时间点溢出检查并钳制续排；执行前判空；移除 `protected` 虚钩子 `executeTask()`/`onException()`，`Timer` 不再是可继承基类，异常处理改用 `setExceptionHandler()`。
 - **`PluginManager`**：`loadPlugin` 重名检查后再入索引；动态库所有权绑定到插件删除器，保证先析构插件再卸载动态库；`initializePlugins()` 幂等，`destroyAll()` 按注册逆序调用 `shutdown()`。
 - **`SignalHandler` / `Application`**：`SignalHandler` 析构恢复安装前的信号处理器，回调注册/注销返回令牌并加锁；`Application` 构造注册退出回调、析构注销；`checkSignals()` 明确仅限普通线程调用，`quit()` 不再宣称异步信号安全。
 - **CMake**：移除全局 `CMAKE_CXX_STANDARD`，改为 `target_compile_features(pickup PUBLIC cxx_std_20)`；`Threads::Threads` 作为 `PUBLIC` 依赖，Linux 以 `$<LINK_ONLY:${CMAKE_DL_LIBS}>` 传播动态库加载库；测试优先 `find_package(GTest)`；CTest 默认单用例 60 秒超时；示例统一链接 `pickup::pickup`。
@@ -60,7 +60,7 @@
 - **`INIReader`**：修复 `"123abc"` 等部分数字被接受为 `123`。
 - **`url` / `base64`**：提供严格接口避免非法转义、非法填充与截断输入被静默接受。
 - **`Observer` / `Lazy`**：修复 `Observer::changed_` 的数据竞争与 `Lazy::getIfCreated()` 返回锁内对象引用的问题。
-- **`Timer`**：修复零周期重复调度、空任务解引用、负延迟在 Release 下进入未定义行为、工作线程内析构触发 `std::terminate` 等边界问题。
+- **`Timer`**：修复零周期重复调度、空任务解引用、负延迟在 Release 下进入未定义行为、工作线程捕获对象指针导致任务内析构风险等边界问题；任务内销毁 `Timer` 不再触发 `std::terminate` 或死锁。
 
 ### Deprecated
 

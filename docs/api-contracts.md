@@ -11,7 +11,7 @@
 | 返回值 + 查询 | 需要保留上一次错误说明 | `DynamicLibrary::lastError`、`INIReader::error()`（含文件打开/语法错误及行号） |
 | `Result` / `SuccessResult` | 旧有结果封装；`SuccessResult<Value>` 为独立值类型（内部 `std::optional<Value>`），不再继承 `Result<bool, Value>`，成功语义为「有值」，避免与 `Result<bool, ...>` 的布尔解释冲突 | `utils/Result.hpp`、`utils/SuccessResult.hpp` |
 | 异常 | 调用方违反前置条件或资源约束（属于编程错误/不可忽略失败） | `std::invalid_argument`（字段越界、非法延迟/周期、空任务、负超时且非 `TIMEOUT_INFINITE`）、`std::length_error`/`std::bad_alloc`（缓冲区容量溢出、分配失败）、`std::overflow_error`（时间戳纳秒溢出）、`std::logic_error`（工作线程内 `ThreadPool::stop`）、`std::runtime_error`（在任务内 `Timer::stop`） |
-| `std::terminate()` | 不可恢复的对象生命周期错误 | `Thread` 析构时仍 `joinable()`（与 `std::thread` 一致）；`Timer` 在工作线程内析构；`Timer::onException` 钩子自身抛异常 |
+| `std::terminate()` | 不可恢复的对象生命周期错误 | `Thread` 析构时仍 `joinable()`（与 `std::thread` 一致）；`Timer` 的异常处理器（`setExceptionHandler`）自身抛异常 |
 | `assert` | 仅用于调试期校验内部不变量，**不用于**可恢复的运行期错误（Release 下不生效） | 库内运行期错误统一使用异常或返回值 |
 
 补充约定：
@@ -19,15 +19,15 @@
 - **宽松/严格成对接口**：`base64::decode`、`url::decode` 为宽松接口，遇非法输入返回已解析前缀或按字面保留，仅用于展示/日志；协议解析、配置传输等场景必须使用对应的严格接口（`decodeStrict` / `formDecode`）或 `hex::decode*`。
 - **时间解析**：`Time::fromISO8601` 解析失败返回 epoch（与合法 epoch 无法区分），需要区分时使用 `Time::tryFromISO8601` 返回 `std::optional`。
 - **数字解析**：`INIReader` 的数值读取要求整串被完整消费（允许首尾空白），非法字符、部分解析、溢出或非有限浮点值回退默认值。
-- **线程边界**：`ThreadPool` 工作线程捕获并吞掉任务异常，异常只能通过 `submit()` 的 `std::future` 传给提交方；`Timer` 默认吞掉任务异常，可重写 `onException` 记录；`Observable` 通知时保持其余观察者继续接收，全部通知后重抛首个异常。
-- **并发组件关闭后行为**：关闭/停止均为线程安全的幂等操作；不得在回调或工作线程内执行可能自等待的销毁/停止操作（`ThreadPool::stop` 在工作线程内抛 `std::logic_error`，`Timer::stop` 在任务内抛 `std::runtime_error`，`Timer`/`Thread` 在工作线程内析构触发 `std::terminate`）。
+- **线程边界**：`ThreadPool` 工作线程捕获并吞掉任务异常，异常只能通过 `submit()` 的 `std::future` 传给提交方；`Timer` 默认吞掉任务异常，可通过 `setExceptionHandler` 设置处理器记录；`Observable` 通知时保持其余观察者继续接收，全部通知后重抛首个异常。
+- **并发组件关闭后行为**：关闭/停止均为线程安全的幂等操作；不得在回调或工作线程内执行可能自等待的销毁/停止操作（`ThreadPool::stop` 在工作线程内抛 `std::logic_error`，`Timer::stop` 在任务内抛 `std::runtime_error`，`Thread` 在工作线程内析构触发 `std::terminate`；`Timer` 支持在任务内销毁——工作线程只持有共享状态 `Impl`，当前任务返回后自行退出）。
 
 ## 2. 日志与输出约定
 
 - 库代码（`include/` 与 `src/`）**不向 `std::cout`/`std::cerr`/`std::clog` 写入**，不依赖全局 iostream 状态，便于嵌入 GUI/服务端等无控制台环境。
 - 诊断输出由使用方决定：
   - `PluginManager::setErrorCallback(ErrorCallback)`：注册诊断回调（默认空，不输出）；回调在不持内部锁的调用线线上执行。
-  - `Timer::onException(task, std::exception_ptr)`：任务异常钩子；库不输出日志，子类可重写记录。
+  - `Timer::setExceptionHandler(handler)`：任务异常处理器；库不输出日志，处理器在工作线程、锁外调用，不得抛出。
   - `DynamicLibrary::lastError()`、`INIReader::error()`：查询式错误信息。
   - `Factory::create` 等失败返回 `nullptr` 或空值，不输出。
 - 示例程序（`examples/`）与使用方应用可以在自身代码中使用标准流输出。
@@ -59,7 +59,7 @@
 | `Event` | `reset()`（持锁重置状态） | 重置后 `wait` 按新状态等待 | `wait(TIMEOUT_INFINITE)` 无限等待；`wait(TIMEOUT_IMMEDIATE)` 立即检查；有限毫秒超时返回 `false` | 其他负数超时抛 `std::invalid_argument`；自动重置模式成功返回后在持锁内复位 |
 | `ThreadPool` | `stop()`（等待所有工作线程退出） | 硬停止：队列中尚未执行的任务被丢弃；支持 `stop()` 后重新 `start()` | `stop()` 幂等且线程安全；`waitForAllDone()` 等待已提交任务完成，`stop()` 后立即返回 | 禁止在工作线程任务内调用 `stop()`（抛 `std::logic_error`）；`addTask` 未运行时丢弃任务；`tryAddTask` 满/未运行返回 `false`；任务异常被捕获不终止线程 |
 | `Thread` | 无 `stop()`；由用户 `join()` 或 `detach()` | `detach()` 后不再可 `join()` | `join()` 等待线程结束 | 析构时仍 `joinable()` 触发 `std::terminate()`（对齐 `std::thread`）；工作线程不捕获 `Thread` 对象指针，线程名/回调按值持有 |
-| `Timer` | `stop()`（阻塞直至工作线程退出，并 join）；析构自动 `stop()` | `stop()` 后定时器进入已销毁状态，调度/取消接口不再接受任务 | `stop()` 由单一拥有者线程调用；任务在工作线程上按到期顺序串行执行 | 不可在任务内 `stop()`（抛 `std::runtime_error`）或在任务/工作线程内析构（`std::terminate`）；延迟/周期须满足约束，非法值抛 `std::invalid_argument`；`onException` 不得抛出 |
+| `Timer` | `stop()`（阻塞直至工作线程退出，并 join）；析构自动请求停止，在工作线程外析构时等待线程退出，在任务内析构时分离当前工作线程、当前任务返回后自行退出 | `stop()` 后定时器进入已销毁状态，调度/取消/设置异常处理器接口不再接受操作（抛 `std::invalid_argument`） | `stop()` 由单一拥有者线程调用；任务在工作线程上按到期顺序串行执行；可通过 `setExceptionHandler` 设置异常处理器 | 不可在任务内 `stop()`（抛 `std::runtime_error`）；允许在任务内销毁 `Timer`（工作线程只持有共享状态）；延迟/周期须满足约束，非法值抛 `std::invalid_argument`；异常处理器不得抛出（否则 `std::terminate`） |
 | `PluginManager` | `destroyAll()`（按注册逆序对全部插件调用 `shutdown()` 后清空；动态库所有权绑定到插件删除器，保证先销毁插件再 `dlclose`） | 清空后 `pluginCount()==0`，重复 `destroyAll` 安全；重复名称/空插件被忽略 | 所有公共接口持内部互斥量；错误回调在锁外调用 | `initializePlugins()` 幂等；初始化失败不回滚已初始化插件 |
 | `Application` | `stop()`（幂等，反向停止所有组件；析构自动调用） | 停止后不再运行；可安全多次调用 | `run()` = `start()` + 等待退出信号 + `stop()`，阻塞直到 `quit()` 或进程信号；`quit()` 线程安全但非异步信号安全 | 构造时向 `SignalHandler` 注册回调并在析构时注销；`SignalHandler` 析构恢复安装前的进程信号处理器，`checkSignals()` 只可在普通线程调用 |
 

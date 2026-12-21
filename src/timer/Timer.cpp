@@ -1,50 +1,148 @@
 #include "pickup/timer/Timer.h"
 
+#include <condition_variable>
 #include <exception>
+#include <map>
+#include <mutex>
+#include <set>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 namespace pickup {
 namespace timer {
 
 TimerTask::~TimerTask() = default;
 
-Timer::Timer() : wakeUpTime_(std::chrono::steady_clock::time_point{}), worker_(&Timer::runLoop, this) {}
+/**
+ * @brief Timer 的工作线程与调度状态
+ *
+ * 由 Timer 与工作线程共同持有（std::shared_ptr）。工作线程只访问 Impl，不捕获
+ * Timer 对象指针，因此 Timer 可以在任务内安全销毁：Timer 析构时请求停止并释放自己
+ * 的引用，工作线程在剩余任务（含当前正在执行的任务）返回后退出并释放最后一个引用。
+ */
+struct Timer::Impl {
+  struct Token {
+    std::chrono::steady_clock::time_point scheduledTime;
+    std::optional<std::chrono::nanoseconds> delay;
+    TimerTaskPtr task;
+    bool fixedRate = false;  ///< true=固定频率(基于计划时刻)，false=固定延迟(基于完成时刻)
 
-Timer::~Timer() {
-  // 析构不得在工作线程执行：stop() 在此场景会抛异常，继续析构 joinable 的
-  // std::thread 将触发 terminate；这里显式终止以给出确定行为。
-  if (std::this_thread::get_id() == worker_.get_id()) {
-    std::terminate();
-  }
-  if (worker_.joinable()) {
-    stop();
-  }
+    // 排序仅依据 (scheduledTime, task)，delay/fixedRate 不参与比较——cancelNoSync
+    // 据此可用默认的 delay/fixedRate 重建键来定位并删除条目。
+    bool operator<(const Token& other) const {
+      if (scheduledTime < other.scheduledTime) return true;
+      if (scheduledTime > other.scheduledTime) return false;
+      return task < other.task;
+    }
+  };
+
+  Impl() = default;
+  ~Impl();
+
+  Impl(const Impl&) = delete;
+  Impl& operator=(const Impl&) = delete;
+
+  /** @brief 启动工作线程（lambda 持有 Impl 的 shared_ptr，避免依赖 Timer 对象） */
+  void start(const std::shared_ptr<Impl>& self);
+
+  /** @brief 请求停止并等待工作线程退出；禁止在工作线程内调用 */
+  void stop();
+  /** @brief 设置停止标志并唤醒工作线程，可在工作线程内调用，不等待退出 */
+  void requestStop() noexcept;
+  /** @brief 等待工作线程退出；若当前就在工作线程内则分离自身 */
+  void joinWorker() noexcept;
+  /** @brief 当前线程是否为本定时器的工作线程 */
+  [[nodiscard]] bool isWorkerThread() const;
+
+  void addTask(const TimerTaskPtr& task, std::chrono::nanoseconds delay,
+               std::optional<std::chrono::nanoseconds> repeat, bool reschedule, bool fixedRate);
+  void setExceptionHandler(ExceptionHandler handler);
+  bool cancel(const TimerTaskPtr& task) noexcept;
+  [[nodiscard]] bool isScheduled(const TimerTaskPtr& task) const;
+
+  void runLoop();
+  void handleException(const TimerTaskPtr& task, std::exception_ptr error) noexcept;
+  bool cancelNoSync(const TimerTaskPtr& task) noexcept;
+
+  mutable std::mutex mutex_;
+  std::condition_variable condition_;
+  std::set<Token> tokens_;
+  std::map<TimerTaskPtr, std::chrono::steady_clock::time_point> tasks_;
+  bool destroyed_{false};
+  std::chrono::steady_clock::time_point wakeUpTime_{};
+  ExceptionHandler exceptionHandler_;
+  std::thread worker_;
+  std::thread::id workerId_{};     ///< 工作线程 id，受 mutex_ 保护
+  std::mutex joinMutex_;           ///< 串行化 join/detach，避免并发等待
+};
+
+Timer::Impl::~Impl() {
+  requestStop();
+  joinWorker();
 }
 
-void Timer::stop() {
-  if (std::this_thread::get_id() == worker_.get_id()) {
-    throw std::runtime_error("a timer task cannot destroy the timer");
+void Timer::Impl::start(const std::shared_ptr<Impl>& self) {
+  worker_ = std::thread([self] { self->runLoop(); });
+}
+
+bool Timer::Impl::isWorkerThread() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return workerId_ != std::thread::id{} && workerId_ == std::this_thread::get_id();
+}
+
+void Timer::Impl::stop() {
+  if (isWorkerThread()) {
+    throw std::runtime_error("a timer task cannot stop the timer");
   }
+  requestStop();
+  joinWorker();
+}
+
+void Timer::Impl::requestStop() noexcept {
+  std::set<Token> tokens;
+  std::map<TimerTaskPtr, std::chrono::steady_clock::time_point> tasks;
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (destroyed_) {
       return;
     }
     destroyed_ = true;
-    tasks_.clear();
-    tokens_.clear();
-    condition_.notify_one();
+    tokens.swap(tokens_);
+    tasks.swap(tasks);
+    condition_.notify_all();
   }
-  worker_.join();
+  // 锁外析构被丢弃的任务，避免用户任务析构函数在持锁时回调定时器或阻塞工作线程
 }
 
-bool Timer::cancel(const TimerTaskPtr& task) noexcept {
+void Timer::Impl::joinWorker() noexcept {
+  std::lock_guard<std::mutex> lock(joinMutex_);
+  if (!worker_.joinable()) {
+    return;
+  }
+  if (worker_.get_id() == std::this_thread::get_id()) {
+    // 从工作线程内销毁 Timer（或显式析构最后一个引用）：此时不能自 join。
+    // 当前任务返回后 runLoop 会看到 destroyed_ 并退出，分离即可。
+    worker_.detach();
+  } else {
+    worker_.join();
+  }
+}
+
+void Timer::Impl::setExceptionHandler(ExceptionHandler handler) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (destroyed_) {
+    throw std::invalid_argument("timer destroyed");
+  }
+  exceptionHandler_ = std::move(handler);
+}
+
+bool Timer::Impl::cancel(const TimerTaskPtr& task) noexcept {
   std::lock_guard<std::mutex> lock(mutex_);
   return cancelNoSync(task);
 }
 
-bool Timer::isScheduled(const TimerTaskPtr& task) const {
+bool Timer::Impl::isScheduled(const TimerTaskPtr& task) const {
   std::lock_guard<std::mutex> lock(mutex_);
   if (destroyed_ || !task) {
     return false;
@@ -52,9 +150,9 @@ bool Timer::isScheduled(const TimerTaskPtr& task) const {
   return tasks_.find(task) != tasks_.end();
 }
 
-void Timer::addTask(const TimerTaskPtr& task, std::chrono::nanoseconds delay,
-                    std::optional<std::chrono::nanoseconds> repeat, bool reschedule,
-                    bool fixedRate) {
+void Timer::Impl::addTask(const TimerTaskPtr& task, std::chrono::nanoseconds delay,
+                          std::optional<std::chrono::nanoseconds> repeat, bool reschedule,
+                          bool fixedRate) {
   // 参数校验：非法输入统一抛出 std::invalid_argument（Debug/Release 行为一致）
   if (!task) {
     throw std::invalid_argument("Timer: task must not be null");
@@ -101,15 +199,29 @@ void Timer::addTask(const TimerTaskPtr& task, std::chrono::nanoseconds delay,
   }
 }
 
-void Timer::executeTask(const TimerTaskPtr& task) {
-  if (!task) return;
-  task->run();
+void Timer::Impl::handleException(const TimerTaskPtr& task, std::exception_ptr error) noexcept {
+  ExceptionHandler handler;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    handler = exceptionHandler_;
+  }
+  if (!handler) {
+    return;
+  }
+  try {
+    handler(task, error);
+  } catch (...) {
+    // 钩子自身抛出异常不可恢复（与标准库线程入口吞掉一切不同，明确暴露编程错误）
+    std::terminate();
+  }
 }
 
-// 默认吞掉任务异常（库不向任何流输出）；子类可重写以记录日志等。
-void Timer::onException(const TimerTaskPtr& /*task*/, std::exception_ptr /*error*/) noexcept {}
+void Timer::Impl::runLoop() {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    workerId_ = std::this_thread::get_id();
+  }
 
-void Timer::runLoop() {
   Token token{std::chrono::steady_clock::time_point{}, std::nullopt, nullptr};
   while (true) {
     {
@@ -174,11 +286,11 @@ void Timer::runLoop() {
     }
 
     if (token.task) {
-      // 异常在锁外交给可覆盖的钩子处理，避免单个任务失败中断定时线程
+      // 异常在锁外交给可设置的处理器处理，避免单个任务失败中断定时线程
       try {
-        executeTask(token.task);
+        token.task->run();
       } catch (...) {
-        onException(token.task, std::current_exception());
+        handleException(token.task, std::current_exception());
       }
 
       if (!token.delay) {
@@ -189,7 +301,7 @@ void Timer::runLoop() {
   }
 }
 
-bool Timer::cancelNoSync(const TimerTaskPtr& task) noexcept {
+bool Timer::Impl::cancelNoSync(const TimerTaskPtr& task) noexcept {
   if (destroyed_ || !task) {
     return false;
   }
@@ -203,6 +315,42 @@ bool Timer::cancelNoSync(const TimerTaskPtr& task) noexcept {
   tasks_.erase(p);
 
   return true;
+}
+
+Timer::Timer() : impl_(std::make_shared<Impl>()) {
+  impl_->start(impl_);
+}
+
+Timer::~Timer() {
+  if (!impl_) {
+    return;
+  }
+  // 请求停止并等待工作线程：若析构发生在工作线程内（任务里销毁 Timer），
+  // joinWorker 会分离当前线程而不是自 join，任务返回后工作线程自行退出。
+  impl_->requestStop();
+  impl_->joinWorker();
+}
+
+void Timer::setExceptionHandler(ExceptionHandler handler) {
+  impl_->setExceptionHandler(std::move(handler));
+}
+
+void Timer::stop() {
+  impl_->stop();
+}
+
+bool Timer::cancel(const TimerTaskPtr& task) noexcept {
+  return impl_->cancel(task);
+}
+
+bool Timer::isScheduled(const TimerTaskPtr& task) const {
+  return impl_->isScheduled(task);
+}
+
+void Timer::addTask(const TimerTaskPtr& task, std::chrono::nanoseconds delay,
+                    std::optional<std::chrono::nanoseconds> repeat, bool reschedule,
+                    bool fixedRate) {
+  impl_->addTask(task, delay, repeat, reschedule, fixedRate);
 }
 
 }  // namespace timer
