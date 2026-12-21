@@ -6,6 +6,8 @@
 #include <optional>
 #include <string>
 
+#include "pickup/utils/platform.h"
+
 #include "pickup/time/Timespan.h"
 #include "pickup/time/Timestamp.h"
 
@@ -40,7 +42,7 @@ class LocalTime;
  *
  * @note 非线程安全。
  */
-class Time {
+class PICKUP_API Time {
  public:
   /** @brief 初始化为 epoch（1970-01-01T00:00:00） */
   Time() noexcept;
@@ -78,12 +80,12 @@ class Time {
   friend Time operator-(const Time& time, const Timespan& offset) { return Time(time.utcstamp() - offset); }
   friend Timespan operator-(const Time& time1, const Time& time2) { return time1.utcstamp() - time2.utcstamp(); }
 
-  friend bool operator==(const Time& t1, const Time& t2) noexcept;
-  friend bool operator!=(const Time& t1, const Time& t2) noexcept;
-  friend bool operator<(const Time& t1, const Time& t2) noexcept;
-  friend bool operator>(const Time& t1, const Time& t2) noexcept;
-  friend bool operator<=(const Time& t1, const Time& t2) noexcept;
-  friend bool operator>=(const Time& t1, const Time& t2) noexcept;
+  friend PICKUP_API bool operator==(const Time& t1, const Time& t2) noexcept;
+  friend PICKUP_API bool operator!=(const Time& t1, const Time& t2) noexcept;
+  friend PICKUP_API bool operator<(const Time& t1, const Time& t2) noexcept;
+  friend PICKUP_API bool operator>(const Time& t1, const Time& t2) noexcept;
+  friend PICKUP_API bool operator<=(const Time& t1, const Time& t2) noexcept;
+  friend PICKUP_API bool operator>=(const Time& t1, const Time& t2) noexcept;
 
   /** @brief 转换为 std::chrono::system_clock 时间点 */
   std::chrono::system_clock::time_point chrono() const { return utcstamp().chrono(); }
@@ -197,7 +199,7 @@ class Time {
 };
 
 /** @brief UTC 日期时间 */
-class UtcTime : public Time {
+class PICKUP_API UtcTime : public Time {
  public:
   using Time::Time;
   using Time::chrono;
@@ -216,7 +218,7 @@ class UtcTime : public Time {
 };
 
 /** @brief 本地时区日期时间 */
-class LocalTime : public Time {
+class PICKUP_API LocalTime : public Time {
  public:
   using Time::Time;
   using Time::chrono;

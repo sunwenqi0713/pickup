@@ -12,6 +12,8 @@
 #include <csignal>
 #endif
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace application {
 
@@ -25,7 +27,7 @@ namespace application {
  * 多个使用方可通过 onShutdown() 注册各自回调并获得令牌，析构时用令牌注销，
  * 互不覆盖；回调存储受互斥量保护。
  */
-class SignalHandler {
+class PICKUP_API SignalHandler {
  public:
   using CallbackId = uint64_t;
 

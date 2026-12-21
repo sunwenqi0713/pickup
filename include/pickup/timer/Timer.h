@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <thread>
 
+#include "pickup/utils/platform.h"
 #include "pickup/timer/TimerTask.h"
 
 namespace pickup {
@@ -48,7 +49,7 @@ class TimerTaskAdapter final : public TimerTask {
  *          std::terminate（与其他对象在工作线程内析构导致 joinable std::thread
  *          析构的后果一致，但会立即显式终止）。
  */
-class Timer {
+class PICKUP_API Timer {
  public:
   Timer();
   ~Timer();

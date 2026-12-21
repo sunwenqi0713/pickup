@@ -2,10 +2,12 @@
 
 #include <memory>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace timer {
 
-class TimerTask {
+class PICKUP_API TimerTask {
  public:
   virtual ~TimerTask();
   virtual void run() = 0;

@@ -4,6 +4,8 @@
 #include <mutex>
 #include <set>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace utils {
 
@@ -21,7 +23,7 @@ class Observer;
  *
  * 实现观察者模式中的被观察者角色，管理 Observer 的注册与通知。
  */
-class Observable {
+class PICKUP_API Observable {
  public:
   virtual ~Observable() = default;
 

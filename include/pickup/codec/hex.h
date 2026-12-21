@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace codec {
 namespace hex {
@@ -16,7 +18,7 @@ namespace hex {
  * @param uppercase 是否使用大写字母（A-F），默认为 true
  * @return 十六进制编码字符串
  */
-[[nodiscard]] std::string encode(const uint8_t* data, size_t len, bool uppercase = true);
+[[nodiscard]] PICKUP_API std::string encode(const uint8_t* data, size_t len, bool uppercase = true);
 
 /**
  * @brief 将二进制数据编码为十六进制字符串（vector 重载）
@@ -34,10 +36,10 @@ namespace hex {
  * @param uppercase 是否使用大写字母，默认为 true
  * @return 十六进制字符串（uint8_t→2位，uint16_t→4位，uint32_t→8位，uint64_t→16位）
  */
-[[nodiscard]] std::string encode(uint8_t  value, bool uppercase = true);
-[[nodiscard]] std::string encode(uint16_t value, bool uppercase = true);
-[[nodiscard]] std::string encode(uint32_t value, bool uppercase = true);
-[[nodiscard]] std::string encode(uint64_t value, bool uppercase = true);
+[[nodiscard]] PICKUP_API std::string encode(uint8_t  value, bool uppercase = true);
+[[nodiscard]] PICKUP_API std::string encode(uint16_t value, bool uppercase = true);
+[[nodiscard]] PICKUP_API std::string encode(uint32_t value, bool uppercase = true);
+[[nodiscard]] PICKUP_API std::string encode(uint64_t value, bool uppercase = true);
 
 /**
  * @brief 将二进制数据编码为带分隔符的十六进制字符串
@@ -47,7 +49,7 @@ namespace hex {
  * @param separator 字节间分隔符，默认为空格
  * @return 带分隔符的十六进制字符串
  */
-[[nodiscard]] std::string encodeWithSeparator(const uint8_t* data, size_t len, bool uppercase = true,
+[[nodiscard]] PICKUP_API std::string encodeWithSeparator(const uint8_t* data, size_t len, bool uppercase = true,
                                               char separator = ' ');
 
 /**
@@ -67,7 +69,7 @@ namespace hex {
  * @param input 要解码的十六进制字符串
  * @return 二进制数据，输入无效时返回 std::nullopt
  */
-[[nodiscard]] std::optional<std::vector<uint8_t>> decode(const std::string& input);
+[[nodiscard]] PICKUP_API std::optional<std::vector<uint8_t>> decode(const std::string& input);
 
 /**
  * @brief 将带分隔符的十六进制字符串解码为二进制数据
@@ -78,7 +80,7 @@ namespace hex {
  *       （例如 " AB  CD "）；移除后剩余字符必须为偶数长度且全为十六进制字符，
  *       否则返回 std::nullopt。
  */
-[[nodiscard]] std::optional<std::vector<uint8_t>> decodeWithSeparator(const std::string& input,
+[[nodiscard]] PICKUP_API std::optional<std::vector<uint8_t>> decodeWithSeparator(const std::string& input,
                                                                        char separator = ' ');
 
 }  // namespace hex

@@ -1,0 +1,257 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: GCC Debug
+            compiler: gcc
+            cc: gcc
+            cxx: g++
+            build_type: Debug
+          - name: GCC Release
+            compiler: gcc
+            cc: gcc
+            cxx: g++
+            build_type: Release
+          - name: Clang Debug
+            compiler: clang
+            cc: clang
+            cxx: clang++
+            build_type: Debug
+          - name: Clang Release
+            compiler: clang
+            cc: clang
+            cxx: clang++
+            build_type: Release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          if [ "${{ matrix.compiler }}" = "clang" ]; then
+            sudo apt-get install -y clang
+          fi
+
+      - name: Cache GoogleTest sources
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: ${{ runner.os }}-${{ matrix.compiler }}-gtest-v1.15.2-${{ hashFiles('tests/CMakeLists.txt') }}
+
+      - name: Configure
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} \
+            -DPICKUP_BUILD_TESTS=ON \
+            -DPICKUP_BUILD_EXAMPLES=ON \
+            -DPICKUP_ALLOW_GTEST_DOWNLOAD=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --timeout 120
+
+  windows:
+    name: Windows MSVC (build_type=${{ matrix.build_type }}, static=${{ matrix.static }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - static: "ON"
+            build_type: Debug
+          - static: "OFF"
+            build_type: Release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache GoogleTest sources
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: ${{ runner.os }}-msvc-gtest-v1.15.2-${{ hashFiles('tests/CMakeLists.txt') }}
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -A x64
+          -DPICKUP_BUILD_STATIC=${{ matrix.static }}
+          -DPICKUP_BUILD_TESTS=ON
+          -DPICKUP_BUILD_EXAMPLES=ON
+          -DPICKUP_ALLOW_GTEST_DOWNLOAD=ON
+
+      - name: Build
+        run: cmake --build build --config ${{ matrix.build_type }} --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure --timeout 120
+
+  sanitizers:
+    name: Linux ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ASan+UBSan
+            key: asan-ubsan
+            cmake_flag: -DPICKUP_ENABLE_SANITIZERS=ON
+          - name: TSan
+            key: tsan
+            cmake_flag: -DPICKUP_ENABLE_TSAN=ON
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build g++
+
+      - name: Cache GoogleTest sources
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: ${{ runner.os }}-${{ matrix.key }}-gtest-v1.15.2-${{ hashFiles('tests/CMakeLists.txt') }}
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DPICKUP_BUILD_TESTS=ON \
+            -DPICKUP_ALLOW_GTEST_DOWNLOAD=ON \
+            ${{ matrix.cmake_flag }}
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+        run: ctest --test-dir build --output-on-failure --timeout 180
+
+  cross-aarch64:
+    name: Cross compile aarch64-linux-gnu
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build g++-aarch64-linux-gnu
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/aarch64-linux-gnu.cmake \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DPICKUP_BUILD_EXAMPLES=ON
+
+      - name: Build
+        run: cmake --build build --parallel
+
+  install-consume:
+    name: Install & consume (${{ matrix.os }}, static=${{ matrix.static }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        static: ["ON", "OFF"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+
+      - name: Cache GoogleTest sources
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: ${{ runner.os }}-install-consume-gtest-v1.15.2-${{ hashFiles('tests/CMakeLists.txt') }}
+
+      - name: Configure library (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DPICKUP_BUILD_STATIC=${{ matrix.static }} \
+            -DPICKUP_BUILD_TESTS=ON \
+            -DPICKUP_ALLOW_GTEST_DOWNLOAD=ON
+
+      - name: Configure library (Windows)
+        if: runner.os == 'Windows'
+        run: >
+          cmake -S . -B build -A x64
+          -DPICKUP_BUILD_STATIC=${{ matrix.static }}
+          -DPICKUP_BUILD_TESTS=ON
+          -DPICKUP_ALLOW_GTEST_DOWNLOAD=ON
+
+      - name: Build library
+        run: cmake --build build --config Release --parallel
+
+      - name: Test library
+        run: ctest --test-dir build -C Release --output-on-failure --timeout 120
+
+      - name: Install to prefix
+        run: cmake --install build --config Release --prefix "${{ github.workspace }}/prefix"
+
+      - name: Verify optional Protobuf header is not installed
+        shell: bash
+        run: |
+          prefix="${GITHUB_WORKSPACE//\\//}/prefix"
+          test ! -f "$prefix/include/pickup/config/ProtoBufConfig.hpp"
+
+      - name: Configure consumer via find_package
+        run: >
+          cmake -S cmake/consumer -B consumer-find
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_PREFIX_PATH=${{ github.workspace }}/prefix
+
+      - name: Build and test consumer via find_package
+        shell: bash
+        run: |
+          cmake --build consumer-find --config Release --parallel
+          if [ "${{ runner.os }}" = "Windows" ] && [ "${{ matrix.static }}" = "OFF" ]; then
+            prefix="${GITHUB_WORKSPACE//\\//}/prefix"
+            mkdir -p consumer-find/Release
+            cp "$prefix/bin/pickup.dll" consumer-find/Release/
+          fi
+          ctest --test-dir consumer-find -C Release --output-on-failure --timeout 60
+
+      - name: Configure consumer via add_subdirectory
+        shell: bash
+        run: |
+          src="$PWD"
+          if command -v cygpath >/dev/null 2>&1; then
+            src="$(cygpath -m "$src")"
+          fi
+          cmake -S cmake/consumer -B consumer-sub \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DPICKUP_CONSUME_SUBDIRECTORY=ON \
+            -DPICKUP_SOURCE_DIR="$src" \
+            -DPICKUP_BUILD_STATIC=ON
+
+      - name: Build and test consumer via add_subdirectory
+        run: |
+          cmake --build consumer-sub --config Release --parallel
+          ctest --test-dir consumer-sub -C Release --output-on-failure --timeout 60

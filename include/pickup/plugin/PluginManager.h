@@ -8,6 +8,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "pickup/utils/platform.h"
+
 #include "pickup/plugin/Plugin.h"
 #include "pickup/utils/DynamicLibrary.h"
 
@@ -21,7 +23,7 @@ namespace plugin {
  * - 两阶段初始化：先加载创建，后统一初始化
  * - 线程安全：所有公共方法均通过内部互斥锁保护
  */
-class PluginManager {
+class PICKUP_API PluginManager {
  public:
   PluginManager() = default;
   ~PluginManager();

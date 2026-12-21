@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "pickup/utils/platform.h"
+
 #include "pickup/time/Time.h"
 #include "pickup/time/Timespan.h"
 
@@ -16,7 +18,7 @@ namespace time {
  *
  * @note 非线程安全；静态方法 utc() 线程安全。
  */
-class Timezone {
+class PICKUP_API Timezone {
  public:
   /** @brief 以当前系统本地时区初始化 */
   Timezone();

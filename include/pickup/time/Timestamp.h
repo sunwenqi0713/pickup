@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "pickup/utils/platform.h"
+
 #include "pickup/time/Timespan.h"
 
 namespace pickup {
@@ -21,7 +23,7 @@ namespace time {
  * @note 非线程安全；静态时钟源函数为线程安全。
  * @see Timespan, Time
  */
-class Timestamp {
+class PICKUP_API Timestamp {
  public:
   /** @brief 初始化为 epoch（0） */
   constexpr Timestamp() noexcept : timestamp_(0) {}
@@ -143,7 +145,7 @@ inline void swap(Timestamp& t1, Timestamp& t2) noexcept { t1.swap(t2); }
 // 本地挂钟时刻。其余时钟源（epoch/nano/rdts）直接调用对应静态函数即可。
 
 /** @brief 以"当前 UTC 时刻"初始化的具名包装 */
-class UtcTimestamp : public Timestamp {
+class PICKUP_API UtcTimestamp : public Timestamp {
  public:
   using Timestamp::Timestamp;
   UtcTimestamp() : Timestamp(Timestamp::utc()) {}
@@ -151,7 +153,7 @@ class UtcTimestamp : public Timestamp {
 };
 
 /** @brief 以"当前本地时刻"初始化的具名包装 */
-class LocalTimestamp : public Timestamp {
+class PICKUP_API LocalTimestamp : public Timestamp {
  public:
   using Timestamp::Timestamp;
   LocalTimestamp() : Timestamp(Timestamp::local()) {}

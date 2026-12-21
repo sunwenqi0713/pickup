@@ -2,6 +2,8 @@
 
 #include <string>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace utils {
 
@@ -10,14 +12,14 @@ namespace utils {
  * @param filePath 要检查的文件路径
  * @return 文件存在返回 true，否则返回 false
  */
-bool fileExists(const std::string& filePath);
+PICKUP_API bool fileExists(const std::string& filePath);
 
 /**
  * @brief 删除指定文件
  * @param filePath 要删除的文件路径
  * @return 删除成功返回 true，否则返回 false
  */
-bool removeFile(const std::string& filePath);
+PICKUP_API bool removeFile(const std::string& filePath);
 
 }  // namespace utils
 }  // namespace pickup

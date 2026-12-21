@@ -5,10 +5,12 @@
 #include <set>
 #include <string>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace config {
 
-class INIReader {
+class PICKUP_API INIReader {
  public:
   struct ParseError {
     enum class Kind { FileOpen, Syntax };

@@ -4,6 +4,8 @@
 #include <condition_variable>
 #include <mutex>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace thread {
 
@@ -21,7 +23,7 @@ namespace thread {
  * event.wait(Event::TIMEOUT_INFINITE); // 无限等待事件
  * @endcode
  */
-class Event {
+class PICKUP_API Event {
  public:
   static constexpr int64_t TIMEOUT_INFINITE = -1;   ///<  传入 wait() 时无限阻塞直到事件被触发
   static constexpr int64_t TIMEOUT_IMMEDIATE = 0;   ///<  传入 wait() 时立即返回当前事件状态

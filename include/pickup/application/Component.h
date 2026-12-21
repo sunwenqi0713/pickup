@@ -4,6 +4,8 @@
 #include <memory>
 #include <string>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace application {
 
@@ -40,7 +42,7 @@ namespace application {
  * };
  * @endcode
  */
-class Component {
+class PICKUP_API Component {
  public:
   using Ptr = std::shared_ptr<Component>;
 

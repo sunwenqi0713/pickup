@@ -8,13 +8,15 @@
 #include <string_view>
 #include <vector>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace buffer {
 
 /**
  * @brief 简单的字节缓冲区，std::vector<uint8_t> 的轻量级替代品
  */
-class ByteBuffer {
+class PICKUP_API ByteBuffer {
  public:
   using Byte = uint8_t;  ///<  字节类型
 

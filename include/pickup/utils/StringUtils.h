@@ -3,6 +3,8 @@
 #include <string>
 #include <vector>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace utils {
 
@@ -11,21 +13,21 @@ namespace utils {
  * @param str 输入字符串
  * @return 转换后的新字符串，原字符串不变
  */
-std::string toUpper(const std::string& str);
+PICKUP_API std::string toUpper(const std::string& str);
 
 /**
  * @brief 将字符串转换为小写
  * @param str 输入字符串
  * @return 转换后的新字符串，原字符串不变
  */
-std::string toLower(const std::string& str);
+PICKUP_API std::string toLower(const std::string& str);
 
 /**
  * @brief 检查字符串是否为空或全为空白字符（空格、\t、\n、\r 等）
  * @param str 要检查的字符串
  * @return 为空或全空白返回 true，否则返回 false
  */
-bool isBlank(const std::string& str);
+PICKUP_API bool isBlank(const std::string& str);
 
 /**
  * @brief 检查字符串是否包含指定子串
@@ -33,7 +35,7 @@ bool isBlank(const std::string& str);
  * @param pattern 要查找的子串
  * @return 包含返回 true，否则返回 false
  */
-bool contains(const std::string& str, const std::string& pattern);
+PICKUP_API bool contains(const std::string& str, const std::string& pattern);
 
 /**
  * @brief 检查字符串是否以指定字符开头
@@ -41,7 +43,7 @@ bool contains(const std::string& str, const std::string& pattern);
  * @param ch 要检查的字符
  * @return 匹配返回 true，否则返回 false
  */
-bool startsWith(const std::string& str, char ch);
+PICKUP_API bool startsWith(const std::string& str, char ch);
 
 /**
  * @brief 检查字符串是否以指定前缀开头
@@ -49,7 +51,7 @@ bool startsWith(const std::string& str, char ch);
  * @param prefix 要检查的前缀
  * @return 匹配返回 true，否则返回 false
  */
-bool startsWith(const std::string& str, const std::string& prefix);
+PICKUP_API bool startsWith(const std::string& str, const std::string& prefix);
 
 /**
  * @brief 检查字符串是否以指定字符结尾
@@ -57,7 +59,7 @@ bool startsWith(const std::string& str, const std::string& prefix);
  * @param ch 要检查的字符
  * @return 匹配返回 true，否则返回 false
  */
-bool endsWith(const std::string& str, char ch);
+PICKUP_API bool endsWith(const std::string& str, char ch);
 
 /**
  * @brief 检查字符串是否以指定后缀结尾
@@ -65,7 +67,7 @@ bool endsWith(const std::string& str, char ch);
  * @param suffix 要检查的后缀
  * @return 匹配返回 true，否则返回 false
  */
-bool endsWith(const std::string& str, const std::string& suffix);
+PICKUP_API bool endsWith(const std::string& str, const std::string& suffix);
 
 /**
  * @brief 比较两个字符是否相等（不区分大小写）
@@ -74,7 +76,7 @@ bool endsWith(const std::string& str, const std::string& suffix);
  * @return 相等返回 true，否则返回 false
  * @note 仅支持 ASCII 字符
  */
-bool compareNoCase(char c1, char c2);
+PICKUP_API bool compareNoCase(char c1, char c2);
 
 /**
  * @brief 比较两个字符串是否相等（不区分大小写）
@@ -83,49 +85,49 @@ bool compareNoCase(char c1, char c2);
  * @return 相等返回 true，否则返回 false
  * @note 仅支持 ASCII 字符
  */
-bool compareNoCase(const std::string& str1, const std::string& str2);
+PICKUP_API bool compareNoCase(const std::string& str1, const std::string& str2);
 
 /**
  * @brief 移除字符串左侧的指定字符
  * @param str 要处理的字符串（原地修改）
  * @param c 要移除的字符，默认为空格
  */
-void trimLeft(std::string& str, char c = ' ');
+PICKUP_API void trimLeft(std::string& str, char c = ' ');
 
 /**
  * @brief 移除字符串右侧的指定字符
  * @param str 要处理的字符串（原地修改）
  * @param c 要移除的字符，默认为空格
  */
-void trimRight(std::string& str, char c = ' ');
+PICKUP_API void trimRight(std::string& str, char c = ' ');
 
 /**
  * @brief 移除字符串两侧的指定字符
  * @param str 要处理的字符串（原地修改）
  * @param c 要移除的字符，默认为空格
  */
-void trim(std::string& str, char c = ' ');
+PICKUP_API void trim(std::string& str, char c = ' ');
 
 /**
  * @brief 移除字符串左侧属于指定字符集的字符
  * @param str 要处理的字符串（原地修改）
  * @param chars 要移除的字符集，如 " \t\n\r"
  */
-void trimLeft(std::string& str, const std::string& chars);
+PICKUP_API void trimLeft(std::string& str, const std::string& chars);
 
 /**
  * @brief 移除字符串右侧属于指定字符集的字符
  * @param str 要处理的字符串（原地修改）
  * @param chars 要移除的字符集，如 " \t\n\r"
  */
-void trimRight(std::string& str, const std::string& chars);
+PICKUP_API void trimRight(std::string& str, const std::string& chars);
 
 /**
  * @brief 移除字符串两侧属于指定字符集的字符
  * @param str 要处理的字符串（原地修改）
  * @param chars 要移除的字符集，如 " \t\n\r"
  */
-void trim(std::string& str, const std::string& chars);
+PICKUP_API void trim(std::string& str, const std::string& chars);
 
 /**
  * @brief 替换字符串中所有匹配的子串
@@ -134,7 +136,7 @@ void trim(std::string& str, const std::string& chars);
  * @param to 替换后的子串
  * @return 替换后的新字符串，原字符串不变
  */
-std::string replaceAll(const std::string& str, const std::string& from, const std::string& to);
+PICKUP_API std::string replaceAll(const std::string& str, const std::string& from, const std::string& to);
 
 /**
  * @brief 若字符串以指定前缀开头则将其移除，否则原样返回
@@ -142,7 +144,7 @@ std::string replaceAll(const std::string& str, const std::string& from, const st
  * @param prefix 要移除的前缀
  * @return 移除前缀后的新字符串
  */
-std::string stripPrefix(const std::string& str, const std::string& prefix);
+PICKUP_API std::string stripPrefix(const std::string& str, const std::string& prefix);
 
 /**
  * @brief 若字符串以指定后缀结尾则将其移除，否则原样返回
@@ -150,7 +152,7 @@ std::string stripPrefix(const std::string& str, const std::string& prefix);
  * @param suffix 要移除的后缀
  * @return 移除后缀后的新字符串
  */
-std::string stripSuffix(const std::string& str, const std::string& suffix);
+PICKUP_API std::string stripSuffix(const std::string& str, const std::string& suffix);
 
 /**
  * @brief 在字符串左侧填充字符至指定宽度
@@ -159,7 +161,7 @@ std::string stripSuffix(const std::string& str, const std::string& suffix);
  * @param fill  填充字符，默认为空格
  * @return 填充后的新字符串
  */
-std::string padLeft(const std::string& str, size_t width, char fill = ' ');
+PICKUP_API std::string padLeft(const std::string& str, size_t width, char fill = ' ');
 
 /**
  * @brief 在字符串右侧填充字符至指定宽度
@@ -168,7 +170,7 @@ std::string padLeft(const std::string& str, size_t width, char fill = ' ');
  * @param fill  填充字符，默认为空格
  * @return 填充后的新字符串
  */
-std::string padRight(const std::string& str, size_t width, char fill = ' ');
+PICKUP_API std::string padRight(const std::string& str, size_t width, char fill = ' ');
 
 /**
  * @brief 将字符串重复 n 次
@@ -176,7 +178,7 @@ std::string padRight(const std::string& str, size_t width, char fill = ' ');
  * @param n   重复次数；为 0 时返回空字符串
  * @return 重复后的新字符串
  */
-std::string repeat(const std::string& str, size_t n);
+PICKUP_API std::string repeat(const std::string& str, size_t n);
 
 /**
  * @brief 按完整字符串分隔符分割
@@ -187,7 +189,7 @@ std::string repeat(const std::string& str, size_t n);
  * split("a::b::c", "::") → ["a", "b", "c"]
  * @endcode
  */
-std::vector<std::string> split(const std::string& str, const std::string& delimiter);
+PICKUP_API std::vector<std::string> split(const std::string& str, const std::string& delimiter);
 
 /**
  * @brief 按字符集合分割字符串
@@ -198,7 +200,7 @@ std::vector<std::string> split(const std::string& str, const std::string& delimi
  * splitAnyOf("a,b;c", ",;") → ["a", "b", "c"]
  * @endcode
  */
-std::vector<std::string> splitAnyOf(const std::string& str, const std::string& delimiters);
+PICKUP_API std::vector<std::string> splitAnyOf(const std::string& str, const std::string& delimiters);
 
 /**
  * @brief 使用字符分隔符连接字符串向量
@@ -206,7 +208,7 @@ std::vector<std::string> splitAnyOf(const std::string& str, const std::string& d
  * @param pieces 要连接的字符串向量
  * @return 连接后的字符串
  */
-std::string join(char glue, const std::vector<std::string>& pieces);
+PICKUP_API std::string join(char glue, const std::vector<std::string>& pieces);
 
 /**
  * @brief 使用字符串分隔符连接字符串向量
@@ -214,7 +216,7 @@ std::string join(char glue, const std::vector<std::string>& pieces);
  * @param pieces 要连接的字符串向量
  * @return 连接后的字符串
  */
-std::string join(const std::string& glue, const std::vector<std::string>& pieces);
+PICKUP_API std::string join(const std::string& glue, const std::vector<std::string>& pieces);
 
 }  // namespace utils
 }  // namespace pickup

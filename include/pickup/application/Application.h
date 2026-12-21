@@ -9,6 +9,7 @@
 
 #include "pickup/application/Component.h"
 #include "pickup/application/SignalHandler.h"
+#include "pickup/utils/platform.h"
 
 namespace pickup {
 namespace application {
@@ -28,7 +29,7 @@ namespace application {
  * return app.run();  // 阻塞直到收到退出信号
  * @endcode
  */
-class Application {
+class PICKUP_API Application {
  public:
   explicit Application(const std::string& name = "App");
   ~Application();

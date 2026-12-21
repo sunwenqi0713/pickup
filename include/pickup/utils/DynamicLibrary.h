@@ -2,13 +2,15 @@
 
 #include <string>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace utils {
 
 /**
  * @brief 跨平台动态库加载封装
  */
-class DynamicLibrary {
+class PICKUP_API DynamicLibrary {
  public:
   using SymbolType = void*;
   using HandleType = void*;

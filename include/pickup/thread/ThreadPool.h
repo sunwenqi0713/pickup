@@ -13,6 +13,8 @@
 #include <type_traits>
 #include <vector>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace thread {
 
@@ -41,7 +43,7 @@ namespace thread {
  * pool.stop();
  * @endcode
  */
-class ThreadPool {
+class PICKUP_API ThreadPool {
  public:
   using Task = std::function<void()>;
 

@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <string>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace time {
 
@@ -23,7 +25,7 @@ namespace time {
  * @note 内部以 int64_t 纳秒存储，加减乘等运算不做溢出检查（超出范围属于未定义行为）；
  *       toString() 使用无符号取绝对值，可正确处理 INT64_MIN 边界。
  */
-class Timespan {
+class PICKUP_API Timespan {
  public:
   /** @brief 构造零时间跨度 */
   constexpr Timespan() noexcept : duration_(0) {}

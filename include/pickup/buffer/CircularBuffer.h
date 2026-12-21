@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "pickup/utils/platform.h"
+
 namespace pickup {
 namespace buffer {
 
@@ -14,7 +16,7 @@ namespace buffer {
  * 起始和结束标记必须相隔 1 字节，否则无法区分满/空状态。
  * 本类非线程安全。
  */
-class CircularBuffer {
+class PICKUP_API CircularBuffer {
  public:
   /**
    * @brief 构造函数（不自动分配内存，需显式调用 allocate）
