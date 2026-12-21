@@ -189,7 +189,10 @@ endif()
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE)
     install(FILES
         ${CMAKE_CURRENT_SOURCE_DIR}/README.md
+        ${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md
         ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE
+        ${CMAKE_CURRENT_SOURCE_DIR}/docs/api-contracts.md
+        ${CMAKE_CURRENT_SOURCE_DIR}/docs/versioning.md
         DESTINATION ${CMAKE_INSTALL_DOCDIR}
     )
 endif()

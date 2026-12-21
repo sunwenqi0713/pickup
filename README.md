@@ -69,7 +69,7 @@ target_link_libraries(my_app PRIVATE pickup::pickup)
 - 头文件：`<prefix>/include/pickup/...`（`ProtoBufConfig.hpp` 仅在 `PICKUP_ENABLE_PROTOBUF=ON` 时安装）
 - 库文件：`<prefix>/lib`（Windows 共享库 DLL 位于 `<prefix>/bin`，使用方需将其加入 `PATH` 或复制到可执行文件旁）
 - CMake 包：`<prefix>/lib/cmake/pickup/pickupConfig.cmake`、`pickupConfigVersion.cmake`、`pickupTargets.cmake`
-- 文档：`<prefix>/share/doc/pickup/README.md`、`LICENSE`
+- 文档：`<prefix>/share/doc/pickup/README.md`、`CHANGELOG.md`、`LICENSE`、`api-contracts.md`、`versioning.md`
 
 导入目标 `pickup::pickup` 自动传播：C++20 要求、头文件目录、`Threads::Threads` 与动态库加载库（`${CMAKE_DL_LIBS}`），并在 `pickupConfig.cmake` 中通过 `find_dependency(Threads)`（以及启用时的 `find_dependency(Protobuf)`）补齐依赖。
 
@@ -92,9 +92,21 @@ target_link_libraries(my_app PRIVATE pickup::pickup)
 - 公开的非模板类与自由函数已标注 `PICKUP_API`（模板/纯头文件类无需导出）。第三方插件动态库使用 `PICKUP_PLUGIN_EXPORT` / `PICKUP_REGISTER_PLUGIN` 宏导出工厂符号。
 - MSVC 下导出类包含标准库成员会触发 C4251；使用方须与库使用相同的工具链和运行库配置。
 
+## 版本与兼容性
+
+当前稳定版本：**1.0.0**（tag `v1.0.0`）。版本号遵循 [SemVer 2.0.0](https://semver.org/lang/zh-CN/)，定义在根 `CMakeLists.txt` 的 `project(pickup VERSION ...)`；CMake 包配置按 `SameMajorVersion` 校验请求版本。
+
+- 兼容策略、废弃流程、ABI 说明与发布步骤见 [docs/versioning.md](docs/versioning.md)。
+- 各版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+- 递增 `MAJOR`：公开接口/行为不兼容变更、提升工具链基线、移除已废弃的兼容别名（当前 `PLUGIN_EXPORT` 等无前缀宏计划在 `2.0.0` 移除）。
+- 递增 `MINOR`：向后兼容的新增接口、模块与构建选项；递增 `PATCH`：向后兼容的问题修复。
+- 版本承诺针对源码级兼容；共享库不承诺跨版本 ABI 兼容，升级后请使用同一版本重新编译链接。
+
 ## 文档
 
 - 接口契约与约定（错误处理、日志、宏前缀、关闭语义、编码/时间接口）：[docs/api-contracts.md](docs/api-contracts.md)
+- 版本号规则、兼容策略、废弃流程与发布步骤：[docs/versioning.md](docs/versioning.md)
+- 版本变更记录：[CHANGELOG.md](CHANGELOG.md)
 - 代码审查问题修复计划（本地维护，不纳入版本控制）：`docs/review-fix-plan.md`
 
 ## License
