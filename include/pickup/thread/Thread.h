@@ -45,6 +45,10 @@ std::string getName();
  * Thread t2("task", onStarted, onTerminated, [] { doWork(); });
  * t2.join();
  * @endcode
+ *
+ * @note 析构行为与 std::thread 一致：析构时若线程仍 joinable()，将调用
+ *       std::terminate()。请在使用完毕后显式调用 join() 或 detach()。
+ *       工作线程不捕获 Thread 对象的 this，线程名称与回调按值持有。
  */
 class Thread {
  public:

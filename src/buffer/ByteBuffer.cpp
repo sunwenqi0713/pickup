@@ -1,5 +1,10 @@
 #include "pickup/buffer/ByteBuffer.h"
 
+#include <cmath>
+#include <limits>
+#include <new>
+#include <stdexcept>
+
 namespace pickup {
 namespace buffer {
 
@@ -18,8 +23,13 @@ static ByteBuffer::Byte* allocateBuffer(size_t size) {
       malloc(sizeof(ByteBuffer::Byte) * size));  // NOLINT(cppcoreguidelines-no-malloc)
 }
 
-// 计算下一个 2 的幂
+// 计算下一个 2 的幂；超出可分配上限时抛出 std::length_error
 static size_t nextPowerOfTwo(size_t v) {
+  if (v <= 1) return 1;
+  constexpr size_t kMax = static_cast<size_t>(-1);
+  if (v > (kMax >> 1) + 1) {
+    throw std::length_error("ByteBuffer: capacity overflow");
+  }
   v--;
   v |= v >> 1;
   v |= v >> 2;
@@ -29,17 +39,20 @@ static size_t nextPowerOfTwo(size_t v) {
   if constexpr (sizeof(size_t) > 4) {
     v |= v >> 32;
   }
-  v++;
-  return v;
+  return v + 1;
 }
 
 // 根据所需大小计算增长后的容量：
 //   小 buffer（< 4 MB）：取 2 的幂，减少频繁重分配；
 //   大 buffer（>= 4 MB）：取 1.5 倍，避免翻倍导致的过度分配。
-static size_t growCapacity(size_t needed) noexcept {
+static size_t growCapacity(size_t needed) {
   constexpr size_t kLargeBufferThreshold = 4u * 1024u * 1024u;
+  constexpr size_t kMax = static_cast<size_t>(-1);
   if (needed < kLargeBufferThreshold) {
     return std::max(nextPowerOfTwo(needed), kMinAllocationSize);
+  }
+  if (needed > kMax - needed / 2u) {
+    throw std::length_error("ByteBuffer: capacity overflow");
   }
   return std::max(needed + needed / 2u, kMinAllocationSize);
 }
@@ -90,19 +103,17 @@ ByteBuffer& ByteBuffer::operator=(ByteBuffer&& other) noexcept {
 
 ByteBuffer& ByteBuffer::operator=(const ByteBuffer& other) {
   if (&other != this) {
-    deallocateBuffer(data_);
-
-    size_ = 0;
-    capacity_ = 0;
-    data_ = nullptr;
-
-    if (other.size() != 0) {
-      reallocate(other.size());
-      std::memcpy(data_, other.data(), other.size());
-      size_ = other.size();
+    if (other.size() == 0) {
+      deallocateBuffer(data_);
+      size_ = 0;
+      capacity_ = 0;
+      data_ = nullptr;
+    } else {
+      // 先分配并拷贝再释放旧内存，保证异常安全（bad_alloc 时对象保持不变）
+      ByteBuffer copy(other);
+      *this = std::move(copy);
     }
   }
-
   return *this;
 }
 
@@ -128,7 +139,10 @@ void ByteBuffer::reserve(size_t capacity) {
 
 ByteBuffer::Byte* ByteBuffer::appendWritable(size_t size) {
   if (size == 0) {
-    return data_ + size_;
+    return data_;
+  }
+  if (size > maxSize() - size_) {
+    throw std::length_error("ByteBuffer::appendWritable: size overflow");
   }
 
   auto nextSize = size_ + size;
@@ -142,11 +156,19 @@ ByteBuffer::Byte* ByteBuffer::appendWritable(size_t size) {
 }
 
 void ByteBuffer::append(const Byte* begin, const Byte* end) {
-  auto size = static_cast<size_t>(end - begin);
-  if (size > 0) {
-    auto* bytes = appendWritable(size);
-    std::memcpy(bytes, begin, size);
+  if (begin == nullptr || end == nullptr || end <= begin) {
+    return;
   }
+  auto size = static_cast<size_t>(end - begin);
+
+  // 源区间可能指向本对象内部（如自追加），扩容/重分配会使原指针悬空，
+  // 因此先记录偏移，重分配后按偏移重新定位源数据。
+  bool aliased = data_ != nullptr && begin >= data_ && begin < data_ + size_ && end <= data_ + size_;
+  const size_t offset = aliased ? static_cast<size_t>(begin - data_) : 0;
+
+  auto* bytes = appendWritable(size);
+  const Byte* src = aliased ? (data_ + offset) : begin;
+  std::memmove(bytes, src, size);
 }
 
 void ByteBuffer::append(const char* begin, const char* end) {
@@ -163,17 +185,22 @@ void ByteBuffer::append(char c) { append(static_cast<Byte>(c)); }
 void ByteBuffer::append(Byte c) { *appendWritable(1) = c; }
 
 void ByteBuffer::set(const Byte* begin, const Byte* end) {
-  clear();
-
+  if (begin == nullptr || end == nullptr || end <= begin) {
+    clear();
+    return;
+  }
   auto size = static_cast<size_t>(end - begin);
 
-  if (size > 0) {
-    if (size > capacity_) {
-      reallocate(size);
-    }
-    std::memcpy(data_, begin, size);
-    size_ = size;
+  // 源区间可能位于本对象内部，先记录偏移，必要时扩容保留旧数据后再拷贝
+  bool aliased = data_ != nullptr && begin >= data_ && begin < data_ + size_ && end <= data_ + size_;
+  const size_t offset = aliased ? static_cast<size_t>(begin - data_) : 0;
+
+  if (size > capacity_) {
+    reallocate(size);
   }
+  const Byte* src = aliased ? (data_ + offset) : begin;
+  std::memmove(data_, src, size);
+  size_ = size;
 }
 
 void ByteBuffer::resize(size_t size) {
@@ -201,13 +228,18 @@ void ByteBuffer::shift(size_t size) {
 void ByteBuffer::reallocate(size_t capacity) {
   auto* newData = allocateBuffer(capacity);
 
-  if (newData != nullptr && data_ != nullptr) {
-    std::memcpy(newData, data_, std::min(capacity_, capacity));
+  if (newData == nullptr && capacity != 0) {
+    // 分配失败：保持现有缓冲区不变
+    throw std::bad_alloc();
+  }
+
+  if (newData != nullptr && data_ != nullptr && size_ != 0) {
+    std::memcpy(newData, data_, std::min(size_, capacity));
   }
 
   deallocateBuffer(data_);
-  capacity_ = capacity;
   data_ = newData;
+  capacity_ = (newData != nullptr) ? capacity : 0;
 
   if (size_ > capacity_) {
     size_ = capacity_;
@@ -215,19 +247,32 @@ void ByteBuffer::reallocate(size_t capacity) {
 }
 
 void ByteBuffer::shrinkToFit() {
-  if (capacity_ != size_) {
-    reallocate(size_);
+  if (capacity_ == size_) {
+    return;
   }
+  if (size_ == 0) {
+    deallocateBuffer(data_);
+    data_ = nullptr;
+    capacity_ = 0;
+    return;
+  }
+  reallocate(size_);
 }
 
 std::vector<uint8_t> ByteBuffer::toBytesVec() const {
   std::vector<uint8_t> out;
+  if (size_ == 0) {
+    return out;
+  }
   out.reserve(size_);
-  out.insert(out.end(), begin(), end());
+  out.insert(out.end(), data_, data_ + size_);
   return out;
 }
 
 std::string_view ByteBuffer::toStringView() const {
+  if (size_ == 0) {
+    return std::string_view{};
+  }
   return std::string_view(reinterpret_cast<const char*>(data_), size_);
 }
 

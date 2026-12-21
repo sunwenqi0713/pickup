@@ -35,8 +35,11 @@ class ByteBuffer {
   /** @brief 清空缓冲区 */
   void clear();
 
-  /** @brief 返回指向底层数据的指针 */
-  [[nodiscard]] Byte* data() const { return data_; }
+  /** @brief 返回指向底层数据的可写指针 */
+  [[nodiscard]] Byte* data() { return data_; }
+
+  /** @brief 返回指向底层数据的只读指针 */
+  [[nodiscard]] const Byte* data() const { return data_; }
 
   /** @brief 返回当前存储的字节数 */
   [[nodiscard]] size_t size() const { return size_; }
@@ -47,17 +50,26 @@ class ByteBuffer {
   /** @brief 返回当前分配的容量 */
   [[nodiscard]] size_t capacity() const { return capacity_; }
 
-  /** @brief 返回指向第一个字节的指针 */
-  [[nodiscard]] Byte* begin() const { return data(); }
+  /** @brief 返回指向第一个字节的可写指针 */
+  [[nodiscard]] Byte* begin() { return data_; }
 
-  /** @brief 返回指向最后一个字节之后的指针 */
-  [[nodiscard]] Byte* end() const { return begin() + size(); }
+  /** @brief 返回指向第一个字节的只读指针 */
+  [[nodiscard]] const Byte* begin() const { return data_; }
+
+  /** @brief 返回指向最后一个字节之后的可写指针 */
+  [[nodiscard]] Byte* end() { return size_ == 0 ? data_ : data_ + size_; }
+
+  /** @brief 返回指向最后一个字节之后的只读指针 */
+  [[nodiscard]] const Byte* end() const { return size_ == 0 ? data_ : data_ + size_; }
 
   /** @brief 预分配至少 capacity 字节的空间 */
   void reserve(size_t capacity);
 
-  /** @brief 返回第 i 个字节的引用 */
-  Byte& operator[](size_t i) const { return data_[i]; }
+  /** @brief 返回第 i 个字节的可写引用 */
+  Byte& operator[](size_t i) { return data_[i]; }
+
+  /** @brief 返回第 i 个字节的只读引用 */
+  const Byte& operator[](size_t i) const { return data_[i]; }
 
   /**
    * @brief 追加 N 个字节并返回指向新增区域起始位置的可写指针
@@ -139,8 +151,11 @@ class ByteBuffer {
   [[nodiscard]] std::string_view toStringView() const;
 
  private:
-  /** @brief 重新分配内存到指定容量 */
+  /** @brief 重新分配内存到指定容量（失败时保持原状态并抛出 std::bad_alloc） */
   void reallocate(size_t capacity);
+
+  /** @brief 可表示的最大字节数 */
+  static constexpr size_t maxSize() noexcept { return static_cast<size_t>(-1); }
 
   size_t size_{0};       ///<  当前存储的字节数
   size_t capacity_{0};   ///<  分配的容量

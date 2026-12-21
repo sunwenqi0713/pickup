@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <atomic>
 #include <cstddef>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -96,9 +97,48 @@ TEST(SPSCQueueTest, CapacityOne) {
   SPSCQueue<int> queue(1);
   EXPECT_EQ(queue.capacity(), 1);
   EXPECT_TRUE(queue.tryPush(1));
+  EXPECT_FALSE(queue.tryPush(2));
   int val = 0;
   EXPECT_TRUE(queue.tryPop(val));
   EXPECT_EQ(val, 1);
+  EXPECT_TRUE(queue.tryPush(3));
+}
+
+namespace {
+struct SpscThrowOnConstruct {
+  SpscThrowOnConstruct() = default;
+  explicit SpscThrowOnConstruct(bool shouldThrow) {
+    if (shouldThrow) throw std::runtime_error("construct failed");
+  }
+  SpscThrowOnConstruct(const SpscThrowOnConstruct&) = default;
+  SpscThrowOnConstruct(SpscThrowOnConstruct&&) noexcept = default;
+  SpscThrowOnConstruct& operator=(const SpscThrowOnConstruct&) = default;
+  SpscThrowOnConstruct& operator=(SpscThrowOnConstruct&&) noexcept = default;
+};
+
+struct alignas(64) SpscOverAligned {
+  int value = 0;
+};
+}  // namespace
+
+TEST(SPSCQueueTest, EmplaceExceptionLeavesQueueUsable) {
+  SPSCQueue<SpscThrowOnConstruct> queue(4);
+  EXPECT_THROW(queue.emplace(true), std::runtime_error);
+  EXPECT_EQ(queue.size(), 0);
+  EXPECT_TRUE(queue.emplace(false));
+  SpscThrowOnConstruct out;
+  EXPECT_TRUE(queue.tryPop(out));
+  EXPECT_EQ(queue.size(), 0);
+}
+
+TEST(SPSCQueueTest, OverAlignedElement) {
+  SPSCQueue<SpscOverAligned> queue(4);
+  SpscOverAligned in;
+  in.value = 9;
+  EXPECT_TRUE(queue.tryPush(in));
+  SpscOverAligned out;
+  EXPECT_TRUE(queue.tryPop(out));
+  EXPECT_EQ(out.value, 9);
 }
 
 TEST(SPSCQueueTest, FIFO) {
@@ -184,10 +224,11 @@ TEST(SPSCQueueTest, SequentialPushPopStress) {
     return val;
   };
 
+  // 生产者与消费者必须并发运行：队列容量有限，先 join 生产者会因队列,
+  // 满后生产者永久阻塞而死锁
   std::thread t1(producer, 0, 500);
-  t1.join();
-
   int last = consumer(500);
+  t1.join();
   EXPECT_EQ(last, 499);
   EXPECT_TRUE(queue.empty());
 }

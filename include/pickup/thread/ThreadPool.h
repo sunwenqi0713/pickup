@@ -1,6 +1,5 @@
 #pragma once
 
-#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -8,6 +7,7 @@
 #include <future>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -25,7 +25,9 @@ namespace thread {
  * - 支持提交带返回值的任务（submit → std::future）
  * - 支持非阻塞/带超时的任务提交（tryAddTask）
  * - 支持等待当前队列全部执行完毕（waitForAllDone）
- * - stop() 为硬停止：已入队但未执行的任务会被丢弃
+ * - stop() 为硬停止：已入队但未执行的任务会被丢弃（不执行）
+ * - 任务执行过程中抛出的异常会被捕获并吞掉，不会终止工作线程
+ * - 禁止在工作线程任务内部调用 stop()（抛出 std::logic_error）
  *
  * 典型用法：
  * @code
@@ -50,10 +52,10 @@ class ThreadPool {
   ThreadPool& operator=(const ThreadPool&) = delete;
 
   /**
-   * @brief 设置任务队列最大容量（必须在 start() 之前调用）
-   * @param maxSize 最大容量（0 表示无限制）
+   * @brief 设置任务队列最大容量
+   * @param maxSize 最大容量（0 表示无限制；线程安全）
    */
-  void setMaxQueueSize(size_t maxSize) { maxQueueSize_ = maxSize; }
+  void setMaxQueueSize(size_t maxSize);
 
   /**
    * @brief 启动线程池（线程安全，幂等）
@@ -63,7 +65,9 @@ class ThreadPool {
 
   /**
    * @brief 停止线程池，等待所有线程退出（线程安全，幂等）
-   * @note 队列中尚未执行的任务会被丢弃。如需等待队列清空，先调用 waitForAllDone()
+   * @note 队列中尚未执行的任务会被丢弃（不执行）。如需等待队列清空，先调用
+   *       waitForAllDone()
+   * @throws std::logic_error 在工作线程任务内部调用
    */
   void stop();
 
@@ -74,7 +78,7 @@ class ThreadPool {
   size_t queueSize() const;
 
   /** @brief 是否正在运行 */
-  bool isRunning() const { return running_.load(); }
+  bool isRunning() const;
 
   /**
    * @brief 提交任务（阻塞等待直到队列有空位）
@@ -120,13 +124,13 @@ class ThreadPool {
   void waitForAllDone();
 
  private:
-  /**
-   * @brief 从队列取出一个任务（阻塞直到有任务或停止）
-   * @return 任务；线程池停止时返回 nullopt
-   */
-  std::optional<Task> take();
+  enum class State { Stopped, Running, Stopping };
 
-  void threadFunc();
+  /**
+   * @brief 工作线程入口（带异常边界，异常不会终止进程）
+   * @param id 线程序号（用于命名）
+   */
+  void threadFunc(size_t id);
 
   /** @brief 判断队列是否已满（调用方须持有 mutex_） */
   bool isFull() const;
@@ -134,20 +138,18 @@ class ThreadPool {
  private:
   std::string name_;
 
-  mutable std::mutex mutex_;        ///< 保护 queue_
+  mutable std::mutex mutex_;        ///< 统一保护 state_、queue_、threads_、pendingCount_ 等
   std::condition_variable notEmpty_;
   std::condition_variable notFull_;
+  std::condition_variable drainCv_;  ///< 与 mutex_ 配套，用于 waitForAllDone
 
-  std::mutex drainMutex_;           ///< 配合 drainCv_ 使用，独立于 mutex_
-  std::condition_variable drainCv_;
-  std::atomic<size_t> pendingCount_{0};  ///< 队列中 + 正在执行的任务总数
-
+  size_t pendingCount_{0};          ///< 队列中 + 正在执行的任务总数（由 mutex_ 保护）
   std::vector<std::thread> threads_;
+  std::set<std::thread::id> workerIds_;
   std::deque<Task> queue_;
 
   size_t maxQueueSize_{0};
-  std::atomic<bool> running_{false};
-  std::atomic<bool> started_{false};  ///< 防止 start() 并发重入
+  State state_{State::Stopped};
 };
 
 }  // namespace thread

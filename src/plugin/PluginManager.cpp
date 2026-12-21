@@ -48,21 +48,37 @@ bool PluginManager::loadPlugin(const std::string& path) {
   std::string name = instance->name();
 
   std::lock_guard<std::mutex> lock(mutex_);
-  if (index_.count(name)) {
+  if (index_.find(name) != index_.end()) {
     std::cerr << "[PluginManager] plugin '" << name << "' is already loaded\n";
     destroyFn(instance);
     return false;
   }
 
-  index_.emplace(name, std::shared_ptr<Plugin>(instance, destroyFn));
-  plugins_.push_back({std::move(name), index_[name], std::move(library)});
+  // 动态库生命周期绑定到插件删除器：删除器先销毁插件实例，随后释放 lib（触发 dlclose）。
+  // 这样即使外部 shared_ptr 比管理器存活更久，也不会在已卸载的动态库上调用析构函数。
+  auto lib = std::shared_ptr<utils::DynamicLibrary>(std::move(library));
+  std::shared_ptr<Plugin> plugin(instance, [destroyFn, lib](Plugin* p) { destroyFn(p); });
+
+  auto [it, inserted] = index_.emplace(name, std::move(plugin));
+  if (!inserted) {
+    std::cerr << "[PluginManager] plugin '" << name << "' is already loaded\n";
+    return false;
+  }
+  // name 最后再移动，避免上面索引查询时使用已移空的字符串
+  plugins_.push_back({std::move(name), it->second});
   return true;
 }
 
 void PluginManager::addPlugin(const std::string& name, std::shared_ptr<Plugin> plugin) {
   std::lock_guard<std::mutex> lock(mutex_);
-  index_.emplace(name, plugin);
-  plugins_.push_back({name, std::move(plugin), nullptr});
+  if (plugin == nullptr || index_.find(name) != index_.end()) {
+    return;
+  }
+  auto [it, inserted] = index_.emplace(name, plugin);
+  if (!inserted) {
+    return;
+  }
+  plugins_.push_back({name, std::move(plugin)});
 }
 
 bool PluginManager::loadPluginsFromDirectory(const std::string& dir) {
@@ -86,7 +102,7 @@ bool PluginManager::initializePlugins() {
   }
 
   for (auto& entry : plugins_) {
-    if (!entry.plugin->initialize()) {
+    if (entry.plugin == nullptr || !entry.plugin->initialize()) {
       std::cerr << "[PluginManager] plugin '" << entry.name << "' failed to initialize\n";
       return false;
     }
@@ -99,12 +115,14 @@ bool PluginManager::initializePlugins() {
 void PluginManager::destroyAll() {
   std::lock_guard<std::mutex> lock(mutex_);
   initialized_ = false;
-  index_.clear();
-  // 按注册逆序销毁，依赖后加载的插件可能先被清理
+  // 按注册逆序先 shutdown 再释放实例（实例的删除器负责其后卸载动态库）
   for (auto it = plugins_.rbegin(); it != plugins_.rend(); ++it) {
-    it->plugin->shutdown();
+    if (it->plugin != nullptr) {
+      it->plugin->shutdown();
+    }
   }
   plugins_.clear();
+  index_.clear();
 }
 
 std::shared_ptr<Plugin> PluginManager::getPlugin(const std::string& name) const {

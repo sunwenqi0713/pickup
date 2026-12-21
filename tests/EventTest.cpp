@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <atomic>
 #include <chrono>
+#include <stdexcept>
 #include <thread>
 
 #include "pickup/thread/Event.h"
@@ -114,4 +115,22 @@ TEST(EventTest, MultipleSet) {
   ev.set();
   ev.set();  // 重复 set 应安全
   EXPECT_TRUE(ev.wait(0));
+}
+
+TEST(EventTest, InfiniteWaitBlocksUntilSet) {
+  Event ev(false);
+  std::atomic<bool> woke{false};
+  std::thread t([&] {
+    woke.store(ev.wait(Event::TIMEOUT_INFINITE));
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  EXPECT_FALSE(woke.load());
+  ev.set();
+  t.join();
+  EXPECT_TRUE(woke.load());
+}
+
+TEST(EventTest, NegativeTimeoutThrows) {
+  Event ev(false);
+  EXPECT_THROW(ev.wait(-5), std::invalid_argument);
 }

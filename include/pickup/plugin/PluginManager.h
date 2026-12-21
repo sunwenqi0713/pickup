@@ -74,8 +74,8 @@ class PluginManager {
  private:
   struct PluginEntry {
     std::string name;
+    /// 插件实例；动态库的所有权由 plugin 的删除器持有，保证 dlclose 发生在 ~Plugin 之后
     std::shared_ptr<Plugin> plugin;
-    std::unique_ptr<utils::DynamicLibrary> library;  ///< 外部注册的插件为 nullptr
   };
 
   std::vector<PluginEntry> plugins_;                                   ///< 按注册顺序排列

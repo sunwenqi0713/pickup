@@ -2,6 +2,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 #include "pickup/buffer/ByteBuffer.h"
 
@@ -210,4 +211,32 @@ TEST(ByteBufferTest, LargeAppend) {
   for (size_t i = 0; i < count; ++i) {
     EXPECT_EQ(buf[i], static_cast<ByteBuffer::Byte>(i & 0xFF));
   }
+}
+
+TEST(ByteBufferTest, SelfAppendTriggersReallocation) {
+  ByteBuffer buf("12345678");
+  buf.append(buf.begin(), buf.end());
+  EXPECT_EQ(buf.toStringView(), "1234567812345678");
+  EXPECT_EQ(buf.size(), 16);
+}
+
+TEST(ByteBufferTest, SelfSetFromOwnRange) {
+  ByteBuffer buf("hello world");
+  buf.set(buf.data() + 6, buf.data() + 11);
+  EXPECT_EQ(buf.toStringView(), "world");
+}
+
+TEST(ByteBufferTest, ConstBufferExposesConstData) {
+  const ByteBuffer buf("abc");
+  static_assert(std::is_const_v<std::remove_reference_t<decltype(buf[0])>>);
+  static_assert(std::is_same_v<decltype(buf.data()), const ByteBuffer::Byte*>);
+  EXPECT_EQ(buf[0], 'a');
+}
+
+TEST(ByteBufferTest, ShrinkToFitToZeroReleasesMemory) {
+  ByteBuffer buf("data");
+  buf.resize(0);
+  buf.shrinkToFit();
+  EXPECT_EQ(buf.capacity(), 0);
+  EXPECT_EQ(buf.data(), nullptr);
 }

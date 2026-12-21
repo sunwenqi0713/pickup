@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include <cstring>
+#include <type_traits>
 
 #include "pickup/buffer/CircularBuffer.h"
 
@@ -138,5 +139,31 @@ TEST(CircularBufferTest, Destructor) {
 TEST(CircularBufferTest, DoubleAllocateFails) {
   CircularBuffer buf;
   EXPECT_TRUE(buf.allocate(8));
-  // 第二次分配会触发 assert
+  EXPECT_FALSE(buf.allocate(8));
+}
+
+TEST(CircularBufferTest, CopyIsDisabled) {
+  static_assert(!std::is_copy_constructible_v<CircularBuffer>);
+  static_assert(!std::is_copy_assignable_v<CircularBuffer>);
+  static_assert(std::is_move_constructible_v<CircularBuffer>);
+}
+
+TEST(CircularBufferTest, UnallocatedAvailableIsZero) {
+  CircularBuffer buf;
+  EXPECT_EQ(buf.available(), 0);
+  EXPECT_EQ(buf.used(), 0);
+}
+
+TEST(CircularBufferTest, DeallocateResetsIndices) {
+  CircularBuffer buf;
+  ASSERT_TRUE(buf.allocate(8));
+  uint8_t data[3] = {1, 2, 3};
+  ASSERT_TRUE(buf.write(data, 3));
+  EXPECT_EQ(buf.used(), 3);
+  buf.deallocate();
+  EXPECT_EQ(buf.used(), 0);
+  EXPECT_EQ(buf.available(), 0);
+  ASSERT_TRUE(buf.allocate(8));
+  EXPECT_EQ(buf.used(), 0);
+  EXPECT_EQ(buf.available(), 7);
 }

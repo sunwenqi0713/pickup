@@ -42,8 +42,9 @@ class Event {
    * - TIMEOUT_IMMEDIATE: 立即返回当前状态
    * @return bool 事件是否在超时前被触发：
    * - true  : 事件已触发（或等待期间被触发）
-   * - false : 等待超时或发生错误
-   * @note 在自动重置模式下，成功返回后事件状态会被自动重置
+   * - false : 等待超时
+   * @throws std::invalid_argument timeoutMs 为负数且不是 TIMEOUT_INFINITE
+   * @note 在自动重置模式下，成功返回后事件状态会被自动重置（仅在持锁内修改）
    */
   bool wait(int64_t timeoutMs);
 

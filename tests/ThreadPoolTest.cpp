@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <stdexcept>
 #include <thread>
 
 #include "pickup/thread/ThreadPool.h"
@@ -168,4 +169,85 @@ TEST(ThreadPoolTest, QueueSize) {
   EXPECT_GE(pool.queueSize(), 0);
   pool.waitForAllDone();
   pool.stop();
+}
+
+TEST(ThreadPoolTest, TaskExceptionDoesNotTerminatePool) {
+  ThreadPool pool("exc");
+  pool.start(1);
+  std::atomic<int> count{0};
+  pool.addTask([&] { throw std::runtime_error("boom"); });
+  pool.addTask([&] { count.fetch_add(1); });
+  pool.waitForAllDone();
+  EXPECT_EQ(count.load(), 1);
+  EXPECT_TRUE(pool.isRunning());
+  pool.stop();
+}
+
+TEST(ThreadPoolTest, StopDiscardsQueuedTasks) {
+  ThreadPool pool("discard");
+  pool.start(1);
+  std::atomic<bool> gate{false};
+  std::atomic<bool> started{false};
+  std::atomic<int> executed{0};
+  // 第一个任务阻塞工作线程
+  pool.addTask([&] {
+    started.store(true);
+    while (!gate.load()) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  });
+  while (!started.load()) {
+    std::this_thread::yield();
+  }
+  for (int i = 0; i < 5; ++i) {
+    pool.addTask([&] { executed.fetch_add(1); });
+  }
+  EXPECT_EQ(pool.queueSize(), 5);
+  // 在另一个线程发起 stop（避免阻塞当前线程），然后放行第一个任务
+  std::thread stopper([&] { pool.stop(); });
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  gate.store(true);
+  stopper.join();
+  EXPECT_EQ(executed.load(), 0);
+  EXPECT_FALSE(pool.isRunning());
+}
+
+TEST(ThreadPoolTest, StopFromWorkerThrows) {
+  ThreadPool pool("selfstop");
+  pool.start(1);
+  std::atomic<bool> threw{false};
+  auto fut = pool.submit([&] {
+    try {
+      pool.stop();
+    } catch (const std::logic_error&) {
+      threw.store(true);
+    }
+    return 0;
+  });
+  EXPECT_EQ(fut.get(), 0);
+  EXPECT_TRUE(threw.load());
+  EXPECT_TRUE(pool.isRunning());
+  pool.stop();
+}
+
+TEST(ThreadPoolTest, ConcurrentStartStop) {
+  ThreadPool pool("race");
+  std::atomic<bool> stop{false};
+  std::thread starter([&] {
+    for (int i = 0; i < 50; ++i) {
+      pool.start(2);
+      pool.stop();
+    }
+    stop.store(true);
+  });
+  std::thread other([&] {
+    while (!stop.load()) {
+      pool.start(1);
+      std::this_thread::yield();
+    }
+  });
+  starter.join();
+  other.join();
+  pool.stop();
+  EXPECT_FALSE(pool.isRunning());
 }

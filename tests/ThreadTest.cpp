@@ -122,3 +122,20 @@ TEST(ThreadTest, PassArgs) {
   t.join();
   EXPECT_EQ(result.load(), 7);
 }
+
+TEST(ThreadTest, DetachedThreadSurvivesObjectDestruction) {
+  std::atomic<bool> finished{false};
+  {
+    Thread t("detached-name",
+             [&] {
+               std::this_thread::sleep_for(std::chrono::milliseconds(30));
+               finished.store(true);
+             });
+    t.detach();
+  }
+  // 对象已销毁；线程函数不再访问 Thread 的成员，析构后仍应安全完成
+  for (int i = 0; i < 200 && !finished.load(); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_TRUE(finished.load());
+}

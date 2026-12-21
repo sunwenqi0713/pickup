@@ -1,6 +1,7 @@
 #include "pickup/thread/Thread.h"
 
 #include <cstring>
+#include <exception>
 #include <string>
 #include <thread>
 #include <utility>
@@ -88,8 +89,9 @@ std::string getName() {
 // === Thread ===
 
 Thread::~Thread() {
+  // 与 std::thread 的契约一致：析构时线程仍可 join 说明调用方漏了 join()/detach()
   if (thread_.joinable()) {
-    thread_.detach();
+    std::terminate();
   }
 }
 
@@ -122,20 +124,24 @@ size_t Thread::hardwareConcurrency() noexcept {
 void Thread::startThread(std::function<void()> task,
                          std::function<void(const std::string&)> onStarted,
                          std::function<void(const std::string&)> onTerminated) {
+  // 线程名称与回调按值移入线程函数，工作线程不持有 Thread 对象的 this 指针，
+  // 因此 Thread 对象析构、移动或 swap 后线程仍可安全访问名称。
+  std::string threadName = name_;
   thread_ = std::thread(
-      [this, task = std::move(task),
+      [task = std::move(task),
        onStarted = std::move(onStarted),
-       onTerminated = std::move(onTerminated)]() {
-        this_thread::setName(name_);
+       onTerminated = std::move(onTerminated),
+       threadName = std::move(threadName)]() {
+        this_thread::setName(threadName);
 
         if (onStarted) {
-          onStarted(name_);
+          onStarted(threadName);
         }
 
         task();
 
         if (onTerminated) {
-          onTerminated(name_);
+          onTerminated(threadName);
         }
       });
 }

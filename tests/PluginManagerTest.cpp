@@ -130,3 +130,23 @@ TEST(PluginManagerTest, LoadPluginsFromNonexistentDir) {
   EXPECT_TRUE(mgr.loadPluginsFromDirectory("C:\\nonexistent_dir_12345"));
   EXPECT_EQ(mgr.pluginCount(), 0);
 }
+
+TEST(PluginManagerTest, DuplicateAddIsIgnored) {
+  PluginManager mgr;
+  auto p1 = std::make_shared<MockPlugin>("dup");
+  auto p2 = std::make_shared<MockPlugin>("dup");
+  mgr.addPlugin("dup", p1);
+  mgr.addPlugin("dup", p2);
+  EXPECT_EQ(mgr.pluginCount(), 1);
+  EXPECT_EQ(mgr.getPlugin("dup"), p1);
+  EXPECT_TRUE(mgr.initializePlugins());
+  EXPECT_TRUE(p1->initialized_);
+  EXPECT_FALSE(p2->initialized_);
+}
+
+TEST(PluginManagerTest, NullPluginIgnored) {
+  PluginManager mgr;
+  mgr.addPlugin("null", nullptr);
+  EXPECT_EQ(mgr.pluginCount(), 0);
+  EXPECT_TRUE(mgr.initializePlugins());
+}

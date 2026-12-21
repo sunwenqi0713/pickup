@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace pickup {
 namespace buffer {
@@ -21,31 +22,39 @@ class CircularBuffer {
   CircularBuffer() = default;
 
   /**
-   * @brief 析构函数（自动调用 deallocate）
+   * @brief 析构函数（自动释放内部存储）
    */
-  ~CircularBuffer();
+  ~CircularBuffer() = default;
+
+  /** @brief 禁止拷贝（内部持有独占的缓冲区内存） */
+  CircularBuffer(const CircularBuffer&) = delete;
+  CircularBuffer& operator=(const CircularBuffer&) = delete;
+
+  /** @brief 支持移动，源对象被置为未分配状态 */
+  CircularBuffer(CircularBuffer&& other) noexcept = default;
+  CircularBuffer& operator=(CircularBuffer&& other) noexcept = default;
 
   /**
-   * @brief 在堆上分配环形缓冲区
-   * @param buffer_size 要分配的字节数
-   * @return 分配失败返回 false
+   * @brief 分配环形缓冲区
+   * @param buffer_size 要分配的字节数（至少为 2）
+   * @return 分配失败、容量非法或已分配时返回 false
    */
   bool allocate(size_t buffer_size);
 
   /**
-   * @brief 释放环形缓冲区（仅在需要重新分配时才须显式调用）
+   * @brief 释放环形缓冲区并重置读写位置
    */
   void deallocate();
 
   /**
    * @brief 返回可写入的剩余空间
-   * @return 可用字节数
+   * @return 可用字节数；未分配时返回 0
    */
   [[nodiscard]] size_t available() const;
 
   /**
    * @brief 返回已写入的数据量
-   * @return 已使用字节数
+   * @return 已使用字节数；未分配时返回 0
    */
   [[nodiscard]] size_t used() const;
 
@@ -66,10 +75,9 @@ class CircularBuffer {
   size_t read(uint8_t* buf, size_t max_buf_len);
 
  private:
-  size_t size_{0};
-  uint8_t* buffer_{nullptr};
-  size_t start_{0};
-  size_t end_{0};
+  std::vector<uint8_t> buffer_;  ///< 缓冲区存储，size() 即分配容量
+  size_t start_{0};              ///< 读位置
+  size_t end_{0};                ///< 写位置
 };
 
 }  // namespace buffer

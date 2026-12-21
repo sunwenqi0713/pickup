@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -87,18 +89,63 @@ TEST(MPSCQueueTest, CapacityExactPowerOfTwo) {
   EXPECT_EQ(queue.capacity(), 16);
 }
 
-TEST(MPSCQueueTest, CapacityMinOne) {
+TEST(MPSCQueueTest, MinimumCapacityIsTwo) {
   MPSCQueue<int> queue(0);
-  EXPECT_EQ(queue.capacity(), 1);
+  EXPECT_EQ(queue.capacity(), 2);
+  MPSCQueue<int> queue1(1);
+  EXPECT_EQ(queue1.capacity(), 2);
 }
 
-TEST(MPSCQueueTest, CapacityOne) {
+TEST(MPSCQueueTest, CapacityTwoFullAndEmpty) {
   MPSCQueue<int> queue(1);
-  EXPECT_EQ(queue.capacity(), 1);
+  EXPECT_EQ(queue.capacity(), 2);
   EXPECT_TRUE(queue.tryPush(1));
+  EXPECT_TRUE(queue.tryPush(2));
+  EXPECT_FALSE(queue.tryPush(3));
   int val = 0;
   EXPECT_TRUE(queue.tryPop(val));
   EXPECT_EQ(val, 1);
+  EXPECT_TRUE(queue.tryPop(val));
+  EXPECT_EQ(val, 2);
+  EXPECT_FALSE(queue.tryPop(val));
+}
+
+namespace {
+struct ThrowOnConstruct {
+  ThrowOnConstruct() = default;
+  explicit ThrowOnConstruct(bool shouldThrow) {
+    if (shouldThrow) throw std::runtime_error("construct failed");
+  }
+  ThrowOnConstruct(const ThrowOnConstruct&) = default;
+  ThrowOnConstruct(ThrowOnConstruct&&) noexcept = default;
+  ThrowOnConstruct& operator=(const ThrowOnConstruct&) = default;
+  ThrowOnConstruct& operator=(ThrowOnConstruct&&) noexcept = default;
+};
+
+struct alignas(64) OverAlignedElement {
+  int value = 0;
+};
+}  // namespace
+
+TEST(MPSCQueueTest, EmplaceExceptionLeavesQueueUsable) {
+  MPSCQueue<ThrowOnConstruct> queue(4);
+  EXPECT_THROW(queue.emplace(true), std::runtime_error);
+  EXPECT_EQ(queue.size(), 0);
+  EXPECT_TRUE(queue.emplace(false));
+  ThrowOnConstruct out;
+  EXPECT_TRUE(queue.tryPop(out));
+  EXPECT_EQ(queue.size(), 0);
+}
+
+TEST(MPSCQueueTest, OverAlignedElement) {
+  MPSCQueue<OverAlignedElement> queue(4);
+  OverAlignedElement in;
+  in.value = 7;
+  EXPECT_TRUE(queue.tryPush(in));
+  OverAlignedElement out;
+  EXPECT_TRUE(queue.tryPop(out));
+  EXPECT_EQ(out.value, 7);
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(&out) % alignof(OverAlignedElement), 0);
 }
 
 TEST(MPSCQueueTest, FIFO) {

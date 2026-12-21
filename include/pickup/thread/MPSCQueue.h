@@ -3,7 +3,9 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <new>
+#include <stdexcept>
 #include <type_traits>
 #include <utility>
 
@@ -11,13 +13,14 @@ namespace pickup {
 namespace thread {
 
 /**
- * @brief 无锁多生产者单消费者（MPSC）有界队列
+ * @brief 多生产者单消费者（MPSC）有界队列
  *
  * 适用于多线程生产、单一线程消费的场景。
  * 内部使用有界环形缓冲区，生产者通过 CAS 抢占写入槽位，
  * 消费者按提交顺序读取。
  *
- * 容量在构造时固定，满时 tryPush() 返回 false，空时 tryPop() 返回 false。
+ * 容量在构造时固定（向上取整到 2 的幂，最小为 2），可存放的元素个数等于
+ * capacity()，满时 tryPush() 返回 false，空时 tryPop() 返回 false。
  *
  * @code
  * MPSCQueue<Message> queue(1024);
@@ -38,8 +41,10 @@ namespace thread {
  *   - size() / empty() / capacity() 可从任意线程调用
  *
  * @note 本队列不提供阻塞操作。如需阻塞语义，请配合信号量或条件变量使用。
+ * @note 实现基于 CAS 与槽位序列号，不保证严格无锁进度保证：高竞争下生产者
+ *       可能自旋重试。容量最小为 2 是序列号算法的前提。
  *
- * @tparam T 元素类型
+ * @tparam T 元素类型（需满足 std::is_nothrow_move_constructible_v）
  */
 template <typename T>
 class MPSCQueue {
@@ -48,21 +53,27 @@ class MPSCQueue {
 
   /**
    * @brief 构造队列
-   * @param capacity 容量（至少为 1，会向上对齐到 2 的幂以便高效取模）
+   * @param capacity 容量（至少为 2，会向上对齐到 2 的幂）
+   * @throws std::length_error 容量计算溢出
+   * @throws std::bad_alloc  内存分配失败
    */
   explicit MPSCQueue(std::size_t capacity)
-      : capacity_(nextPowerOfTwo(capacity)),
-        mask_(capacity_ - 1),
-        slots_(static_cast<Slot*>(::operator new(capacity_ * sizeof(Slot)))) {
+      : capacity_(nextPowerOfTwo(capacity < 2 ? 2 : capacity)), mask_(capacity_ - 1) {
+    static_assert(std::is_nothrow_move_constructible_v<T>,
+                  "MPSCQueue requires nothrow move-constructible element type");
+    if (capacity_ > std::numeric_limits<std::size_t>::max() / sizeof(Slot)) {
+      throw std::length_error("MPSCQueue: capacity overflow");
+    }
+    slots_ = static_cast<Slot*>(
+        ::operator new(capacity_ * sizeof(Slot), std::align_val_t{alignof(Slot)}));
     // 初始化每个槽位的序列号
     for (std::size_t i = 0; i < capacity_; ++i) {
       new (&slots_[i].sequence) std::atomic<std::size_t>(i);
     }
   }
 
-  /** @brief 析构队列 */
+  /** @brief 析构队列（析构残留元素、销毁槽位原子量并释放存储） */
   ~MPSCQueue() {
-    // 析构残留的元素
     std::size_t tail = tail_.load(std::memory_order_relaxed);
     std::size_t head = head_.load(std::memory_order_acquire);
     while (tail != head) {
@@ -70,11 +81,10 @@ class MPSCQueue {
       slots_[idx].ptr()->~T();
       ++tail;
     }
-    // 析构槽位中的 atomic 并释放内存
     for (std::size_t i = 0; i < capacity_; ++i) {
       slots_[i].sequence.~atomic();
     }
-    ::operator delete(slots_);
+    ::operator delete(slots_, std::align_val_t{alignof(Slot)});
   }
 
   MPSCQueue(const MPSCQueue&) = delete;
@@ -103,10 +113,14 @@ class MPSCQueue {
    * @tparam Args 构造参数类型
    * @param args  转发给元素构造函数的参数
    * @return 成功返回 true，队列已满返回 false
-   * @note 多生产者并发安全
+   * @note 多生产者并发安全。元素先在局部构造再抢占槽位，构造抛出异常时
+   *       不会在队列中留下无法消费的空洞。
    */
   template <typename... Args>
   bool emplace(Args&&... args) {
+    // 先在局部完成构造：若构造函数抛异常，尚未占用任何共享状态
+    T value(std::forward<Args>(args)...);
+
     std::size_t head = head_.load(std::memory_order_relaxed);
 
     for (;;) {
@@ -117,9 +131,8 @@ class MPSCQueue {
       if (diff == 0) {
         // 槽位可写，尝试抢占
         if (head_.compare_exchange_weak(head, head + 1, std::memory_order_relaxed)) {
-          // 抢占成功，原地构造元素
-          new (slot.ptr()) T(std::forward<Args>(args)...);
-          // 发布：通知消费者此槽位已就绪
+          // 抢占成功：nothrow 移动构造并发布，不会抛异常
+          new (slot.ptr()) T(std::move(value));
           slot.sequence.store(head + 1, std::memory_order_release);
           return true;
         }
@@ -150,7 +163,7 @@ class MPSCQueue {
       // 槽位已写入完成，可读取
       item = std::move(*slot.ptr());
       slot.ptr()->~T();
-      // 将序列号重置为 tail + capacity，标记此槽位可供生产者再次使用
+      // 将序列号更新为下一圈的生产者可写位置，标记此槽位可供生产者再次使用
       slot.sequence.store(tail + capacity_, std::memory_order_release);
       tail_.store(tail + 1, std::memory_order_relaxed);
       return true;
@@ -159,18 +172,18 @@ class MPSCQueue {
       return false;
     }
 
-    // 单一消费者下不应到达此处
+    // 单一消费者且容量 >= 2 时不应到达此处
     return false;
   }
 
   /**
    * @brief 返回队列中元素的近似数量
-   * @return 元素数量（近似值，生产者可能正在并发修改）
+   * @return 元素数量（近似值，生产者可能正在并发修改；不会出现无符号下溢）
    */
   [[nodiscard]] std::size_t size() const {
     std::size_t head = head_.load(std::memory_order_acquire);
     std::size_t tail = tail_.load(std::memory_order_acquire);
-    return head - tail;
+    return head >= tail ? head - tail : 0;
   }
 
   /**
@@ -180,20 +193,23 @@ class MPSCQueue {
    */
   [[nodiscard]] bool empty() const { return size() == 0; }
 
-  /** @brief 返回队列容量 */
+  /** @brief 返回队列容量（可存放的元素个数） */
   [[nodiscard]] std::size_t capacity() const { return capacity_; }
 
  private:
   struct Slot {
     std::atomic<std::size_t> sequence;
-    typename std::aligned_storage<sizeof(T), alignof(T)>::type storage;
+    alignas(T) unsigned char storage[sizeof(T)];
 
-    T* ptr() { return reinterpret_cast<T*>(&storage); }
-    const T* ptr() const { return reinterpret_cast<const T*>(&storage); }
+    T* ptr() { return std::launder(reinterpret_cast<T*>(storage)); }
   };
 
   static std::size_t nextPowerOfTwo(std::size_t n) {
-    if (n == 0) return 1;
+    if (n <= 1) return 1;
+    constexpr std::size_t kMax = std::numeric_limits<std::size_t>::max();
+    if (n > (kMax >> 1) + 1) {
+      throw std::length_error("MPSCQueue: capacity overflow");
+    }
     --n;
     n |= n >> 1;
     n |= n >> 2;
@@ -210,7 +226,7 @@ class MPSCQueue {
 
   const std::size_t capacity_;
   const std::size_t mask_;
-  Slot* const slots_;
+  Slot* slots_{nullptr};
 
   // head 与 tail 分离到不同缓存行，避免 false sharing
   alignas(CACHE_LINE_SIZE) std::atomic<std::size_t> head_{0};  ///< 由生产者写入（CAS）
