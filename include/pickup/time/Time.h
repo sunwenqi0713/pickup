@@ -1,8 +1,6 @@
 #pragma once
 
 #include <chrono>
-#include <cstddef>
-#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -29,14 +27,14 @@ class UtcTime;
 class LocalTime;
 
 /**
- * @brief 日历日期与时间（分解为年/月/日/时/分/秒及亚秒字段 + 星期）
+ * @brief 无时区语义的日历挂钟读数（年/月/日/时/分/秒及亚秒字段 + 星期）
  *
- * 支持与 Timestamp 互转、ISO-8601 解析/序列化、strftime 及可读字符串格式化。
+ * 仅表示一组挂钟字段，不绑定任何时区；与绝对时刻的换算由调用方显式选择
+ * 解释方式：utcstamp() 将字段按 UTC 解释，localstamp() 将字段按本地时区解释。
+ * 需要明确的 UTC 或本地时区语义时应使用独立值类型 UtcTime / LocalTime。
  *
- * 本基类的字段是不带时区语义的“挂钟读数”，格式化时按 UTC 处理；需要明确的
- * UTC 或本地时间语义时应使用派生类 UtcTime / LocalTime。比较运算逐级比较日历
- * 字段，比较的是挂钟表示而非绝对时刻——不同时区、指向同一时刻的两个 Time
- * 并不相等。
+ * 本类为普通非多态值类型（无虚函数、无虚析构），可自由拷贝/移动/赋值；
+ * 比较运算逐级比较日历字段（比较挂钟读数而非绝对时刻）。
  *
  * 可表示范围：year ∈ [1678, 2262]（受 int64 纳秒 Timestamp 限制）。
  *
@@ -63,15 +61,22 @@ class PICKUP_API Time {
   explicit Time(int year, int month, int day, int hour = 0, int minute = 0,
                 int second = 0, int millisecond = 0, int microsecond = 0, int nanosecond = 0);
 
+  /** @brief 由绝对时刻按 UTC 分解得到挂钟字段（不做时区换算） */
+  explicit Time(const Timestamp& timestamp);
+
+  /** @brief 由任意 std::chrono 时间点按 UTC 分解 */
+  template <class Clock, class Duration>
+  explicit Time(const std::chrono::time_point<Clock, Duration>& time_point) : Time(Timestamp(time_point)) {}
+
   Time(const Time&) noexcept = default;
   Time(Time&&) noexcept = default;
-  virtual ~Time() noexcept = default;
+  ~Time() = default;
 
-  Time& operator=(const Timestamp& timestamp) { return operator=(Time(timestamp)); }
   Time& operator=(const Time&) noexcept = default;
   Time& operator=(Time&&) noexcept = default;
+  Time& operator=(const Timestamp& timestamp) { return operator=(Time(timestamp)); }
 
-  // 偏移运算经由 UTC 时刻进行，结果为按 UTC 分解的 Time
+  // 偏移运算经由 UTC 解释的挂钟时刻进行，结果仍为挂钟读数
   Time& operator+=(const Timespan& offset) { return operator=(Time(utcstamp() + offset)); }
   Time& operator-=(const Timespan& offset) { return operator=(Time(utcstamp() - offset)); }
 
@@ -87,7 +92,7 @@ class PICKUP_API Time {
   friend PICKUP_API bool operator<=(const Time& t1, const Time& t2) noexcept;
   friend PICKUP_API bool operator>=(const Time& t1, const Time& t2) noexcept;
 
-  /** @brief 转换为 std::chrono::system_clock 时间点 */
+  /** @brief 将字段按 UTC 解释后转换为 std::chrono 时间点 */
   std::chrono::system_clock::time_point chrono() const { return utcstamp().chrono(); }
 
   int     year()        const noexcept { return year_; }         ///< 年
@@ -125,11 +130,10 @@ class PICKUP_API Time {
   std::string formatted(const std::string& format) const;
 
   /**
-   * @brief 序列化为 ISO-8601 字符串（含毫秒与时区偏移）
+   * @brief 序列化为 ISO-8601 字符串（本类无时区语义，固定按 UTC 标注 "Z"）
    *
-   * @param includeDividers true 输出扩展格式 "2024-01-15T10:30:00.123+08:00"；
-   *                        false 输出紧凑格式 "20240115T103000.123+0800"。
-   * 时区偏移：UtcTime 输出 "Z"，其余按本地时区偏移。
+   * @param includeDividers true 输出扩展格式 "2024-01-15T10:30:00.123Z"；
+   *                        false 输出紧凑格式 "20240115T103000.123Z"。
    * @note 小数秒仅输出到毫秒（三位），微秒/纳秒分量不输出。
    */
   std::string toISO8601(bool includeDividers) const;
@@ -174,7 +178,17 @@ class PICKUP_API Time {
   /** @brief 交换两个实例 */
   void swap(Time& other) noexcept;
 
- protected:
+ private:
+  friend class LocalTime;
+
+  struct UncheckedTag {};
+  /** @brief 已校验/系统分解字段的内部构造（供 LocalTime 由本地分解结果直接填充） */
+  Time(UncheckedTag, int year, int month, int weekday, int day, int hour,
+       int minute, int second, int millisecond, int microsecond, int nanosecond) noexcept
+      : year_(year), month_(month), weekday_(weekday), day_(day), hour_(hour),
+        minute_(minute), second_(second), millisecond_(millisecond),
+        microsecond_(microsecond), nanosecond_(nanosecond) {}
+
   int year_;
   int month_;
   int weekday_;
@@ -185,61 +199,214 @@ class PICKUP_API Time {
   int millisecond_;
   int microsecond_;
   int nanosecond_;
-
-  /** @brief 由 Timestamp 分解构造（按 UTC 分解）；派生类可覆盖具体时区分解 */
-  explicit Time(const Timestamp& timestamp);
-
-  /**
-   * @brief 本对象相对 UTC 的偏移秒数（供 ISO-8601 输出）
-   * @details 基类与 UtcTime 的字段视为 UTC（偏移 0，输出 "Z"）；LocalTime 覆盖
-   *          为本地时区偏移。因基类由 Timestamp 分解时按 UTC 解释，故算术运算
-   *          得到的 Time 也以 UTC 标注，避免时刻被错误偏移。
-   */
-  virtual int utcOffsetSeconds() const;
 };
 
-/** @brief UTC 日期时间 */
-class PICKUP_API UtcTime : public Time {
+/**
+ * @brief UTC 日期时间（独立值类型，表示唯一绝对时刻，字段按 UTC 分解）
+ *
+ * 与 Time 无继承关系：可自由拷贝/移动，但不存在切片的可能。
+ * - 字段构造按 UTC 日历字段解释；
+ * - 由 Timestamp / chrono 时间点构造时按 UTC 分解；
+ * - 与 LocalTime 之间的构造按绝对时刻换算（显式转换）；
+ * - 偏移算术按绝对时刻平移，结果仍为 UtcTime；两实例相减得 Timespan。
+ *
+ * @note 非线程安全。
+ */
+class PICKUP_API UtcTime {
  public:
-  using Time::Time;
-  using Time::chrono;
-
   /** @brief 以当前 UTC 时刻初始化 */
   UtcTime() : UtcTime(UtcTimestamp()) {}
-  /** @brief 由时刻分解为 UTC 字段 */
-  explicit UtcTime(const Timestamp& timestamp);
-  /** @brief 由任意 std::chrono 时间点分解为 UTC 字段 */
+
+  /**
+   * @brief 从 UTC 日历字段构造
+   * @throws std::invalid_argument 任一字段越界（校验规则同 Time）
+   */
+  explicit UtcTime(int year, int month, int day, int hour = 0, int minute = 0,
+                   int second = 0, int millisecond = 0, int microsecond = 0, int nanosecond = 0)
+      : time_(year, month, day, hour, minute, second, millisecond, microsecond, nanosecond) {}
+
+  /** @brief 由绝对时刻按 UTC 分解 */
+  explicit UtcTime(const Timestamp& timestamp) : time_(timestamp) {}
+  /** @brief 由任意 std::chrono 时间点按 UTC 分解 */
   template <class Clock, class Duration>
-  explicit UtcTime(const std::chrono::time_point<Clock, Duration>& time_point) : UtcTime(Timestamp(time_point)) {}
-  /** @brief 由另一个 Time 复制字段 */
-  UtcTime(const Time& time) noexcept : Time(time) {}
-  /** @brief 由本地时间转换为等价的 UTC 时间 */
-  UtcTime(const LocalTime& time);
+  explicit UtcTime(const std::chrono::time_point<Clock, Duration>& time_point)
+      : UtcTime(Timestamp(time_point)) {}
+  /** @brief 由本地时间按绝对时刻换算为等价的 UTC 时间 */
+  explicit UtcTime(const LocalTime& time);
+  /** @brief 沿用 Time 的挂钟字段并按 UTC 解释（不做时区换算） */
+  explicit UtcTime(const Time& time) noexcept : time_(time) {}
+
+  UtcTime(const UtcTime&) noexcept = default;
+  UtcTime(UtcTime&&) noexcept = default;
+  ~UtcTime() = default;
+
+  UtcTime& operator=(const UtcTime&) noexcept = default;
+  UtcTime& operator=(UtcTime&&) noexcept = default;
+
+  UtcTime& operator+=(const Timespan& offset) { return operator=(UtcTime(utcstamp() + offset)); }
+  UtcTime& operator-=(const Timespan& offset) { return operator=(UtcTime(utcstamp() - offset)); }
+
+  friend UtcTime operator+(const UtcTime& time, const Timespan& offset) { return UtcTime(time.utcstamp() + offset); }
+  friend UtcTime operator+(const Timespan& offset, const UtcTime& time) { return UtcTime(time.utcstamp() + offset); }
+  friend UtcTime operator-(const UtcTime& time, const Timespan& offset) { return UtcTime(time.utcstamp() - offset); }
+  friend Timespan operator-(const UtcTime& time1, const UtcTime& time2) { return time1.utcstamp() - time2.utcstamp(); }
+
+  friend PICKUP_API bool operator==(const UtcTime& t1, const UtcTime& t2) noexcept;
+  friend PICKUP_API bool operator!=(const UtcTime& t1, const UtcTime& t2) noexcept;
+  friend PICKUP_API bool operator<(const UtcTime& t1, const UtcTime& t2) noexcept;
+  friend PICKUP_API bool operator>(const UtcTime& t1, const UtcTime& t2) noexcept;
+  friend PICKUP_API bool operator<=(const UtcTime& t1, const UtcTime& t2) noexcept;
+  friend PICKUP_API bool operator>=(const UtcTime& t1, const UtcTime& t2) noexcept;
+
+  /** @brief 转换为 std::chrono::system_clock 时间点（绝对时刻） */
+  std::chrono::system_clock::time_point chrono() const { return utcstamp().chrono(); }
+
+  int     year()        const noexcept { return time_.year(); }
+  int     month()       const noexcept { return time_.month(); }
+  Weekday weekday()     const noexcept { return time_.weekday(); }
+  int     day()         const noexcept { return time_.day(); }
+  int     hour()        const noexcept { return time_.hour(); }
+  int     minute()      const noexcept { return time_.minute(); }
+  int     second()      const noexcept { return time_.second(); }
+  int     millisecond() const noexcept { return time_.millisecond(); }
+  int     microsecond() const noexcept { return time_.microsecond(); }
+  int     nanosecond()  const noexcept { return time_.nanosecond(); }
+
+  /** @brief 对象表示的绝对时刻（UTC）
+   *  @throws std::overflow_error 结果超出 int64 纳秒范围
+   */
+  UtcTimestamp utcstamp() const { return time_.utcstamp(); }
+  /** @brief 与 utcstamp() 相同的绝对时刻，返回带 LocalTimestamp 标签的副本以兼容旧接口
+   *  @throws std::overflow_error 结果超出 int64 纳秒范围
+   */
+  LocalTimestamp localstamp() const { return LocalTimestamp(Timestamp(utcstamp().total())); }
+
+  /** @brief 返回对象挂钟字段的无时区副本（不做时区换算） */
+  Time civil() const noexcept { return time_; }
+
+  /** @brief 按 UTC 字段和 strftime 格式串格式化（支持 %3f/%6f/%9f，见 Time::formatted） */
+  std::string formatted(const std::string& format) const { return time_.formatted(format); }
+  /** @brief 序列化为 ISO-8601 字符串（以 "Z" 结尾，见 Time::toISO8601） */
+  std::string toISO8601(bool includeDividers) const { return time_.toISO8601(includeDividers); }
+  /** @brief 格式化为可读字符串（参数同 Time::toString） */
+  std::string toString(bool includeDate, bool includeTime,
+                       bool includeSeconds = true, bool use24HourClock = true) const {
+    return time_.toString(includeDate, includeTime, includeSeconds, use24HourClock);
+  }
+
+  /** @brief 交换两个实例 */
+  void swap(UtcTime& other) noexcept { time_.swap(other.time_); }
+
+ private:
+  Time time_;
 };
 
-/** @brief 本地时区日期时间 */
-class PICKUP_API LocalTime : public Time {
+/**
+ * @brief 本地时区日期时间（独立值类型，表示唯一绝对时刻，字段按系统本地时区分解）
+ *
+ * 与 Time 无继承关系：可自由拷贝/移动，但不存在切片或隐式降级的可能。
+ * - 字段构造按本地时区挂钟字段解释（具体偏移由系统时区规则决定）；
+ * - 由 Timestamp / chrono 时间点构造时按本地时区分解；
+ * - 与 UtcTime 之间的构造按绝对时刻换算（显式转换）；
+ * - 偏移算术按绝对时刻平移后重新分解为本地字段，结果仍为 LocalTime，
+ *   跨夏令时切换时仍保持实际经过时长；两实例相减得实际经过的 Timespan。
+ *
+ * @note 非线程安全。
+ */
+class PICKUP_API LocalTime {
  public:
-  using Time::Time;
-  using Time::chrono;
-
   /** @brief 以当前本地时刻初始化 */
   LocalTime() : LocalTime(UtcTimestamp()) {}
-  /** @brief 由时刻分解为本地字段 */
-  explicit LocalTime(const Timestamp& timestamp);
-  /** @brief 由任意 std::chrono 时间点分解为本地字段 */
-  template <class Clock, class Duration>
-  explicit LocalTime(const std::chrono::time_point<Clock, Duration>& time_point) : LocalTime(Timestamp(time_point)) {}
-  /** @brief 由另一个 Time 复制字段 */
-  LocalTime(const Time& time) noexcept : Time(time) {}
-  /** @brief 由 UTC 时间转换为等价的本地时间 */
-  LocalTime(const UtcTime& time);
 
- protected:
-  int utcOffsetSeconds() const override;
+  /**
+   * @brief 从本地挂钟字段构造
+   * @throws std::invalid_argument 任一字段越界（校验规则同 Time）
+   */
+  explicit LocalTime(int year, int month, int day, int hour = 0, int minute = 0,
+                     int second = 0, int millisecond = 0, int microsecond = 0, int nanosecond = 0)
+      : time_(year, month, day, hour, minute, second, millisecond, microsecond, nanosecond) {}
+
+  /** @brief 由绝对时刻按本地时区分解 */
+  explicit LocalTime(const Timestamp& timestamp);
+  /** @brief 由任意 std::chrono 时间点按本地时区分解 */
+  template <class Clock, class Duration>
+  explicit LocalTime(const std::chrono::time_point<Clock, Duration>& time_point)
+      : LocalTime(Timestamp(time_point)) {}
+  /** @brief 由 UTC 时间按绝对时刻换算为等价的本地时间 */
+  explicit LocalTime(const UtcTime& time);
+  /** @brief 沿用 Time 的挂钟字段并按本地时区解释（不做时刻换算） */
+  explicit LocalTime(const Time& time) noexcept : time_(time) {}
+
+  LocalTime(const LocalTime&) noexcept = default;
+  LocalTime(LocalTime&&) noexcept = default;
+  ~LocalTime() = default;
+
+  LocalTime& operator=(const LocalTime&) noexcept = default;
+  LocalTime& operator=(LocalTime&&) noexcept = default;
+
+  LocalTime& operator+=(const Timespan& offset) { return operator=(LocalTime(utcstamp() + offset)); }
+  LocalTime& operator-=(const Timespan& offset) { return operator=(LocalTime(utcstamp() - offset)); }
+
+  friend LocalTime operator+(const LocalTime& time, const Timespan& offset) { return LocalTime(time.utcstamp() + offset); }
+  friend LocalTime operator+(const Timespan& offset, const LocalTime& time) { return LocalTime(time.utcstamp() + offset); }
+  friend LocalTime operator-(const LocalTime& time, const Timespan& offset) { return LocalTime(time.utcstamp() - offset); }
+  friend Timespan operator-(const LocalTime& time1, const LocalTime& time2) { return time1.utcstamp() - time2.utcstamp(); }
+
+  friend PICKUP_API bool operator==(const LocalTime& t1, const LocalTime& t2) noexcept;
+  friend PICKUP_API bool operator!=(const LocalTime& t1, const LocalTime& t2) noexcept;
+  friend PICKUP_API bool operator<(const LocalTime& t1, const LocalTime& t2) noexcept;
+  friend PICKUP_API bool operator>(const LocalTime& t1, const LocalTime& t2) noexcept;
+  friend PICKUP_API bool operator<=(const LocalTime& t1, const LocalTime& t2) noexcept;
+  friend PICKUP_API bool operator>=(const LocalTime& t1, const LocalTime& t2) noexcept;
+
+  /** @brief 转换为 std::chrono::system_clock 时间点（绝对时刻） */
+  std::chrono::system_clock::time_point chrono() const { return utcstamp().chrono(); }
+
+  int     year()        const noexcept { return time_.year(); }
+  int     month()       const noexcept { return time_.month(); }
+  Weekday weekday()     const noexcept { return time_.weekday(); }
+  int     day()         const noexcept { return time_.day(); }
+  int     hour()        const noexcept { return time_.hour(); }
+  int     minute()      const noexcept { return time_.minute(); }
+  int     second()      const noexcept { return time_.second(); }
+  int     millisecond() const noexcept { return time_.millisecond(); }
+  int     microsecond() const noexcept { return time_.microsecond(); }
+  int     nanosecond()  const noexcept { return time_.nanosecond(); }
+
+  /** @brief 对象表示的绝对时刻（UTC）
+   *  @throws std::overflow_error 结果超出 int64 纳秒范围，或字段在本地时区无法表示
+   */
+  UtcTimestamp utcstamp() const;
+  /** @brief 与 utcstamp() 相同的绝对时刻，返回带 LocalTimestamp 标签的副本（兼容旧接口）
+   *  @throws std::overflow_error 结果超出 int64 纳秒范围
+   */
+  LocalTimestamp localstamp() const;
+  /** @brief 本挂钟读数所在本地时区相对 UTC 的偏移（东区为正），受夏令时规则影响 */
+  Timespan utcOffset() const;
+
+  /** @brief 返回对象挂钟字段的无时区副本（不做时区换算） */
+  Time civil() const noexcept { return time_; }
+
+  /** @brief 按本地字段和 strftime 格式串格式化（支持 %3f/%6f/%9f，见 Time::formatted） */
+  std::string formatted(const std::string& format) const { return time_.formatted(format); }
+  /** @brief 序列化为 ISO-8601 字符串（带本地时区偏移；偏移为 0 时输出 "Z"） */
+  std::string toISO8601(bool includeDividers) const;
+  /** @brief 格式化为可读字符串（参数同 Time::toString） */
+  std::string toString(bool includeDate, bool includeTime,
+                       bool includeSeconds = true, bool use24HourClock = true) const {
+    return time_.toString(includeDate, includeTime, includeSeconds, use24HourClock);
+  }
+
+  /** @brief 交换两个实例 */
+  void swap(LocalTime& other) noexcept { time_.swap(other.time_); }
+
+ private:
+  Time time_;
 };
 
 inline void swap(Time& t1, Time& t2) noexcept { t1.swap(t2); }
+inline void swap(UtcTime& t1, UtcTime& t2) noexcept { t1.swap(t2); }
+inline void swap(LocalTime& t1, LocalTime& t2) noexcept { t1.swap(t2); }
 
 }  // namespace time
 }  // namespace pickup

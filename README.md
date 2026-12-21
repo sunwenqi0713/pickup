@@ -11,7 +11,7 @@ C++20 通用基础工具库：提供缓冲区、编解码、时间日期、字�
 | 基础工具层 | `pickup/utils` | `StringUtils`、`LexicalCast`、`Print`、`Flags`、`Factory`、`Observer`、`ScopeGuard`、`Result`/`SuccessResult`、`Lazy`、`DynamicLibrary`、`FileUtils`、`ByteSwap`、`Endian`、`BitOperator`、`platform.h` |
 | 基础工具层 | `pickup/buffer` | `ByteBuffer`、`CircularBuffer` |
 | 基础工具层 | `pickup/codec` | `base64`、`hex`、`url`（严格/宽松两档语义） |
-| 基础工具层 | `pickup/time` | `Timestamp`、`Timespan`、`Time`/`UtcTime`/`LocalTime`、`Timezone`、`StopWatch` |
+| 基础工具层 | `pickup/time` | `Timestamp`、`Timespan`、`Time`（无时区挂钟值类型）、`UtcTime`/`LocalTime`（独立值类型）、`Timezone`、`StopWatch` |
 | 基础工具层 | `pickup/config`、`pickup/math` | `INIReader`、角度换算与数值工具 |
 | 并发辅助层 | `pickup/thread`、`pickup/timer` | `Thread`、`ThreadPool`、`Event`、`Semaphore`、`CounterLatch`、`SPSCQueue`、`MPSCQueue`、`CircularQueue`、`Channel`、`Timer` |
 | 可选扩展层 | `pickup/application`、`pickup/plugin`、`pickup/config/ProtoBufConfig.hpp` | `Application`/`Component`/`SignalHandler`、`PluginManager`、`ProtoBufConfig`。这些模块具有进程级副作用或额外依赖，按需选用：`SignalHandler` 会安装/恢复进程信号处理器；`ProtoBufConfig` 需要 Protobuf 且默认不安装 |

@@ -16,10 +16,10 @@ void time_example() {
   UtcTime ts(2021, 10, 1);  // 2021-10-01 00:00:00 UTC
   std::cout << "UtcTime from fields: " << ts.toISO8601(true) << std::endl;
 
-  // 时间运算
-  UtcTime ts1 = now + Timespan::seconds(1);
+  // 时间运算保持原类型并按绝对时刻平移
+  LocalTime ts1 = now + Timespan::seconds(1);
   std::cout << "Now + 1s: " << ts1.toISO8601(true) << std::endl;
-  UtcTime ts2 = now - Timespan::seconds(1);
+  LocalTime ts2 = now - Timespan::seconds(1);
   std::cout << "Now - 1s: " << ts2.toISO8601(true) << std::endl;
 }
 

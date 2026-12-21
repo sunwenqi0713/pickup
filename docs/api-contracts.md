@@ -75,7 +75,7 @@
 - **url**：`encode` 遵循 RFC 3986（仅保留 `A-Z a-z 0-9 - _ . ~`，其余字节编码为 `%XX` 大写，空格为 `%20`，`+` 作为普通字符编码为 `%2B`）；`decode`/`decodeStrict` 不把 `+` 当作空格；`formEncode`/`formDecode` 提供 `application/x-www-form-urlencoded` 语义（空格 ↔ `+`）。
 - **hex**：`encode`/`decode` 要求偶数长度且仅含十六进制字符；`decodeWithSeparator` 先移除所有分隔符，允许连续及首尾分隔符，剩余部分必须为偶数长度且全为十六进制字符。
 - **INI**：`INIReader` 支持 `[section]`、`key=value`、`#`/`;` 注释；`getInteger/getReal/getFloat/getBoolean` 解析失败或越界返回默认值；`error()` 报告文件打开失败或语法错误行号。
-- **时间**：`Time` 构造校验公历月份天数/闰年；`UtcTime`/`LocalTime` 的 `utcstamp()`/`localstamp()` 在纳秒结果溢出 `int64_t` 时抛 `std::overflow_error`；`fromISO8601` 支持扩展/紧凑格式及 `Z`/`±HH`/`±HHMM`/`±HH:MM` 偏移、1–9 位小数秒，严格校验日期、偏移范围与整串消费；`Timezone` 从系统时区信息读取名称、标准偏移与夏令时偏移（Windows 使用 `GetTimeZoneInformation`，POSIX 使用 `tm_zone` 并按 1 小时 DST 修正）。
+- **时间**：`Time` 为无时区语义的挂钟字段值类型（普通非多态类，可自由拷贝）；其 `utcstamp()` 将字段按 UTC 解释、`localstamp()` 将字段按本地时区解释，纳秒结果溢出 `int64_t` 时抛 `std::overflow_error`。`UtcTime` 与 `LocalTime` 是互不继承的独立值类型，各自表示唯一绝对时刻（字段分别按 UTC / 系统本地时区分解）：`utcstamp()` 与 `localstamp()` 返回该绝对时刻（返回类型标签不同，保留以兼容旧接口），`chrono()` 返回真实绝对时刻，`LocalTime::utcOffset()` 返回其挂钟读数相对 UTC 的偏移。偏移算术保持原类型并按绝对时刻平移（`UtcTime + Timespan -> UtcTime`、`LocalTime + Timespan -> LocalTime`，两同类实例相减得实际经过的 `Timespan`）；`UtcTime` 与 `LocalTime` 之间、`Time` 与两者之间的构造均为显式（禁止隐式跨时区转换），`civil()` 可取出无时区挂钟字段副本。`Time` 构造校验公历月份天数/闰年；`fromISO8601` 支持扩展/紧凑格式及 `Z`/`±HH`/`±HHMM`/`±HH:MM` 偏移、1–9 位小数秒，严格校验日期、偏移范围与整串消费；`Timezone` 从系统时区信息读取名称、标准偏移与夏令时偏移（Windows 使用 `GetTimeZoneInformation`，POSIX 使用 `tm_zone` 并按 1 小时 DST 修正），其 `convert()` 仅按固定总偏移平移挂钟字段。
 
 ## 6. 构建与安装约定
 

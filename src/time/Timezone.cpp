@@ -91,8 +91,8 @@ Timezone::Timezone() {
 #else
   const Timestamp now(Timestamp::utc());
   const LocalTime lt(now);
-  // 将本地挂钟字段按 UTC 解释即得到 now + 本地总偏移，两者之差为当前总偏移
-  const int64_t totalNs = lt.utcstamp().total() - now.total();
+  // 本地挂钟字段按 UTC 与按本地时区解释之差即当前总偏移
+  const int64_t totalNs = lt.utcOffset().total();
 
   const LocalZoneInfo info = queryLocalZone();
   name_ = info.name.empty() ? std::string("Local") : info.name;

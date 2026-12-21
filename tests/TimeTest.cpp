@@ -2,12 +2,25 @@
 #include <chrono>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 #include "pickup/time/Time.h"
 #include "pickup/time/Timespan.h"
 #include "pickup/time/Timestamp.h"
 
 using namespace pickup::time;
+
+// 三个时间类型互不继承：Time 为普通非多态值类型，跨类型换算必须显式构造
+static_assert(!std::is_base_of_v<Time, UtcTime>);
+static_assert(!std::is_base_of_v<Time, LocalTime>);
+static_assert(!std::is_base_of_v<UtcTime, LocalTime>);
+static_assert(!std::is_base_of_v<LocalTime, UtcTime>);
+static_assert(!std::is_polymorphic_v<Time>);
+static_assert(std::is_trivially_copyable_v<Time>);
+static_assert(!std::is_convertible_v<Time, UtcTime>);
+static_assert(!std::is_convertible_v<Time, LocalTime>);
+static_assert(!std::is_convertible_v<UtcTime, LocalTime>);
+static_assert(!std::is_convertible_v<LocalTime, UtcTime>);
 
 // ============================================================
 // Time construction
@@ -451,10 +464,15 @@ TEST(LocalTimeTest, DefaultConstructorReturnsNow) {
 
 TEST(LocalTimeTest, ToISO8601Offset) {
   LocalTime t(2024, 1, 15, 10, 30, 0);
-  std::string iso = t.toISO8601(true);
-  // 包含本地时区偏移，如 "+08:00" 或 "-05:00"
-  EXPECT_NE(iso.back(), 'Z');  // 不是 UTC
-  EXPECT_TRUE(iso.find('+') != std::string::npos || iso.find('-') != std::string::npos);
+  const std::string iso = t.toISO8601(true);
+  const std::string tail = iso.substr(23);  // "YYYY-MM-DDTHH:MM:SS.mmm" 之后
+  if (t.utcOffset().total() == 0) {
+    EXPECT_EQ(tail, "Z");
+  } else {
+    EXPECT_EQ(tail.size(), 6u);
+    EXPECT_TRUE(tail[0] == '+' || tail[0] == '-');
+    EXPECT_EQ(tail[3], ':');
+  }
 }
 
 // ============================================================
@@ -475,6 +493,79 @@ TEST(TimeConversionTest, LocalToUtc) {
   UtcTime utc(local);
   EXPECT_GE(utc.hour(), 0);
   EXPECT_LE(utc.hour(), 23);
+}
+
+// ============================================================
+// 独立值类型语义（Time 不再作为 UtcTime/LocalTime 基类）
+// ============================================================
+
+TEST(TimeValueTypeTest, ExplicitCivilFieldAdoption) {
+  Time civil(2024, 1, 15, 10, 30, 0);
+  UtcTime utc(civil);
+  LocalTime local(civil);
+  EXPECT_EQ(utc.toISO8601(true), "2024-01-15T10:30:00.000Z");
+  EXPECT_EQ(local.year(), 2024);
+  EXPECT_EQ(local.month(), 1);
+  EXPECT_EQ(local.day(), 15);
+  EXPECT_EQ(local.hour(), 10);
+  EXPECT_EQ(local.minute(), 30);
+}
+
+TEST(TimeValueTypeTest, OperationsPreserveExactType) {
+  UtcTime utc(2024, 1, 15, 10, 0, 0);
+  UtcTime utcLater = utc + Timespan::hours(2);
+  EXPECT_EQ(utcLater.hour(), 12);
+  EXPECT_EQ(utcLater.toISO8601(true), "2024-01-15T12:00:00.000Z");
+
+  LocalTime local(utc);
+  LocalTime localLater = local + Timespan::hours(2);
+  const int64_t twoHoursNs = 2LL * 3600LL * 1000000000LL;
+  EXPECT_EQ(localLater.utcstamp().total() - local.utcstamp().total(), twoHoursNs);
+  const LocalTime expected(Timestamp(local.utcstamp().total() + twoHoursNs));
+  EXPECT_EQ(localLater, expected);
+  EXPECT_EQ(localLater.hour(), expected.hour());
+  EXPECT_EQ(localLater.chrono(), expected.chrono());
+  EXPECT_EQ((localLater - local).hours(), 2);
+}
+
+TEST(TimeValueTypeTest, LocalTimeChronoMatchesUtcInstant) {
+  UtcTime utc(2024, 6, 15, 12, 0, 0);
+  LocalTime local(utc);
+  EXPECT_EQ(local.utcstamp().total(), utc.utcstamp().total());
+  EXPECT_EQ(local.localstamp().total(), utc.utcstamp().total());
+  EXPECT_EQ(utc.localstamp().total(), utc.utcstamp().total());
+  EXPECT_EQ(local.chrono(), utc.chrono());
+  UtcTime back(local);
+  EXPECT_EQ(back, utc);
+}
+
+TEST(TimeValueTypeTest, LocalTimeOffsetMatchesCivilFields) {
+  const LocalTime local(2024, 1, 15, 18, 0, 0);
+  const Time civil(2024, 1, 15, 18, 0, 0);
+  const int64_t expectedOffsetNs = civil.utcstamp().total() - local.utcstamp().total();
+  EXPECT_EQ(local.utcOffset().total(), expectedOffsetNs);
+  const std::string iso = local.toISO8601(true);
+  const std::string tail = iso.substr(23);
+  if (expectedOffsetNs == 0) {
+    EXPECT_EQ(tail, "Z");
+  } else {
+    EXPECT_EQ(tail.size(), 6u);
+    EXPECT_TRUE(tail[0] == '+' || tail[0] == '-');
+  }
+}
+
+TEST(TimeValueTypeTest, SwapUtcAndLocalTime) {
+  UtcTime u1(2024, 1, 1);
+  UtcTime u2(2025, 1, 1);
+  swap(u1, u2);
+  EXPECT_EQ(u1.year(), 2025);
+  EXPECT_EQ(u2.year(), 2024);
+
+  LocalTime l1(2024, 1, 1);
+  LocalTime l2(2025, 1, 1);
+  swap(l1, l2);
+  EXPECT_EQ(l1.year(), 2025);
+  EXPECT_EQ(l2.year(), 2024);
 }
 
 // ============================================================

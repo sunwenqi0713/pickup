@@ -33,7 +33,7 @@
 - **`Flags`**：构造、逻辑与比较运算支持 `constexpr`。
 - **`INIReader`**：数值读取要求整串被消费，仅接受十进制或 `0x` 十六进制整数，浮点拒绝十六进制与非有限值，失败回退默认值。
 - **codec**：`base64::decode` 仍为宽松前缀解码，协议解析应使用 `decodeStrict`；`url::encode` 改为 RFC 3986（空格编码为 `%20`，`+` 编码为 `%2B`），`url::decode` 不再将 `+` 视作空格，表单语义由 `formEncode` / `formDecode` 提供。
-- **时间**：`Time` 构造按月份/闰年校验日期；`Time::fromISO8601` 改为严格完整解析（支持 1–9 位小数秒、`Z`/`±HH`/`±HHMM`/`±HH:MM` 偏移，失败仍返回 epoch，推荐改用 `tryFromISO8601`）；`utcstamp()` / `localstamp()` 溢出抛 `std::overflow_error`；`Timezone` 从系统时区信息读取名称、标准偏移与夏令时偏移。
+- **时间**：`Time` 收敛为无时区语义的挂钟字段值类型；`UtcTime` / `LocalTime` 改为互不继承的独立值类型，各自表示唯一绝对时刻（字段分别按 UTC / 本地时区分解），偏移算术保持原类型并按绝对时刻平移，`LocalTime::utcOffset()` 返回本地偏移，`UtcTime` / `LocalTime` 的 `utcstamp()` / `localstamp()` 均返回该绝对时刻；跨类型换算与 `Time` 字段沿用均为显式构造。`Time` 构造按月份/闰年校验日期；`Time::fromISO8601` 改为严格完整解析（支持 1–9 位小数秒、`Z`/`±HH`/`±HHMM`/`±HH:MM` 偏移，失败仍返回 epoch，推荐改用 `tryFromISO8601`）；`utcstamp()` / `localstamp()` 溢出抛 `std::overflow_error`；`Timezone` 从系统时区信息读取名称、标准偏移与夏令时偏移。
 - **`CounterLatch`**：首个等待者返回不再篡改计数，全部等待者均可返回；完成后 `countUp()` 返回 `false`。
 - **`Lazy`**：`getIfCreated()` 改为按值返回 `std::optional<T>`。
 - **`Observable`**：`changed_` 读写持锁；通知采用观察者快照并在锁外逐个回调，单个回调异常不阻断其余观察者，全部通知后重抛首个异常。
@@ -56,7 +56,7 @@
 - **`Thread`**：修复线程启动后立即可安全销毁 `Thread` 对象的问题（消除对象销毁后的 use-after-free）。
 - **`ThreadPool`**：修复 `waitForAllDone()` 丢失唤醒；修复 `push_back` 抛异常时 `pendingCount_` 不一致；修复停止后仍执行队列残留任务；修复启动/停止并发访问 `threads_` 的竞争。
 - **`Event`**：修复负值超时（除 `TIMEOUT_INFINITE`）被当作 `-1ms` 立即返回 `false` 的问题。
-- **`Time` / `Timezone`**：修复 `±HHMM` 偏移解析只取小时或错误的偏移值；修复 `2024-02-31` 等非法日期被归一化为合法日期；修复 POSIX 下时区名称读取为空、夏令时偏移恒为 0；ISO-8601 解析拒绝尾随垃圾与越界字段。
+- **`Time` / `Timezone`**：修复继承体系导致的切片问题（`Time t = localTime` 丢失时区语义）、`LocalTime` 偏移算术结果退化为 `Time`、`LocalTime::chrono()` 未按真实绝对时刻换算、`UtcTime`/`LocalTime` 自 `Time` 隐式按字段照搬等问题；修复 `±HHMM` 偏移解析只取小时或错误的偏移值；修复 `2024-02-31` 等非法日期被归一化为合法日期；修复 POSIX 下时区名称读取为空、夏令时偏移恒为 0；ISO-8601 解析拒绝尾随垃圾与越界字段。
 - **`INIReader`**：修复 `"123abc"` 等部分数字被接受为 `123`。
 - **`url` / `base64`**：提供严格接口避免非法转义、非法填充与截断输入被静默接受。
 - **`Observer` / `Lazy`**：修复 `Observer::changed_` 的数据竞争与 `Lazy::getIfCreated()` 返回锁内对象引用的问题。

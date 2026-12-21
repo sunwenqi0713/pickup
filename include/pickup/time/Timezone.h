@@ -55,10 +55,17 @@ class PICKUP_API Timezone {
   /** @brief 总偏移（基准 + 夏令时） */
   Timespan total() const noexcept { return offset_ + dstoffset_; }
 
-  /** @brief 用本时区将 UTC 时间换算为本地时间 */
-  LocalTime convert(const UtcTime& utctime) const { return LocalTime(utctime + total()); }
-  /** @brief 用本时区将本地时间换算为 UTC 时间 */
-  UtcTime convert(const LocalTime& localtime) const { return UtcTime(localtime - total()); }
+  /**
+   * @brief 用本时区固定总偏移将 UTC 挂钟字段换算为本地挂钟字段
+   * @note 仅平移日历字段并封装为 LocalTime（与系统本地时区无关）；返回值若再调用
+   *       utcstamp()/utcOffset()/toISO8601() 会按系统本地时区解释其字段。
+   */
+  LocalTime convert(const UtcTime& utctime) const { return LocalTime(utctime.civil() + total()); }
+  /**
+   * @brief 用本时区固定总偏移将本地挂钟字段换算为 UTC 挂钟字段
+   * @note 仅按挂钟字段平移（与系统本地时区无关）。
+   */
+  UtcTime convert(const LocalTime& localtime) const { return UtcTime(localtime.civil() - total()); }
 
   /** @brief UTC 时区（GMT，零偏移）。线程安全 */
   static Timezone utc() { return Timezone("GMT", Timespan::zero()); }

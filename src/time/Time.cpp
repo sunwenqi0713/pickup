@@ -124,6 +124,20 @@ std::string formatOffset(int offsetSeconds, bool includeDivider) {
   return buffer;
 }
 
+std::string formatISOBody(const Time& time, int offsetSeconds, bool includeDividers) {
+  char buffer[64];
+  if (includeDividers) {
+    std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02dT%02d:%02d:%02d.%03d",
+                  time.year(), time.month(), time.day(), time.hour(), time.minute(),
+                  time.second(), time.millisecond());
+  } else {
+    std::snprintf(buffer, sizeof(buffer), "%04d%02d%02dT%02d%02d%02d.%03d",
+                  time.year(), time.month(), time.day(), time.hour(), time.minute(),
+                  time.second(), time.millisecond());
+  }
+  return std::string(buffer) + formatOffset(offsetSeconds, includeDividers);
+}
+
 // 预替换亚秒扩展 token（%3f/%6f/%9f）为小数秒的前 N 位数字，其余格式符原样
 // 留给 strftime。%% 视为 strftime 的字面量转义，其后的字符不参与 token 识别。
 std::string expandSubsecond(const std::string& format, int millisecond,
@@ -164,6 +178,10 @@ void validateComponent(bool ok, const char* message) {
 }
 
 }  // namespace
+
+// ============================================================
+// Time：无时区语义的挂钟字段值类型
+// ============================================================
 
 Time::Time() noexcept
     : year_(1970), month_(1), weekday_(weekdayOf(1970, 1, 1)), day_(1),
@@ -229,11 +247,6 @@ LocalTimestamp Time::localstamp() const {
   return LocalTimestamp(Timestamp(ns));
 }
 
-int Time::utcOffsetSeconds() const {
-  // 基类字段视为 UTC（由 Timestamp 分解、算术运算结果均为 UTC）
-  return 0;
-}
-
 std::string Time::formatted(const std::string& format) const {
   const std::string expanded = expandSubsecond(format, millisecond_, microsecond_, nanosecond_);
   std::tm t = toTm(year_, month_, day_, hour_, minute_, second_);
@@ -245,15 +258,7 @@ std::string Time::formatted(const std::string& format) const {
 }
 
 std::string Time::toISO8601(bool includeDividers) const {
-  char buffer[64];
-  if (includeDividers) {
-    std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02dT%02d:%02d:%02d.%03d",
-                  year_, month_, day_, hour_, minute_, second_, millisecond_);
-  } else {
-    std::snprintf(buffer, sizeof(buffer), "%04d%02d%02dT%02d%02d%02d.%03d",
-                  year_, month_, day_, hour_, minute_, second_, millisecond_);
-  }
-  return std::string(buffer) + formatOffset(utcOffsetSeconds(), includeDividers);
+  return formatISOBody(*this, 0, includeDividers);
 }
 
 std::string Time::toString(bool includeDate, bool includeTime,
@@ -433,23 +438,15 @@ void Time::swap(Time& other) noexcept {
   swap(nanosecond_, other.nanosecond_);
 }
 
-namespace {
-std::tuple<int, int, int, int, int, int, int, int, int> fieldsOf(const Time& t) {
-  return std::make_tuple(t.year(), t.month(), t.day(), t.hour(), t.minute(),
-                         t.second(), t.millisecond(), t.microsecond(), t.nanosecond());
-}
-}  // namespace
+// ============================================================
+// UtcTime：独立值类型，字段按 UTC 分解
+// ============================================================
 
-bool operator==(const Time& t1, const Time& t2) noexcept { return fieldsOf(t1) == fieldsOf(t2); }
-bool operator!=(const Time& t1, const Time& t2) noexcept { return fieldsOf(t1) != fieldsOf(t2); }
-bool operator<(const Time& t1, const Time& t2) noexcept { return fieldsOf(t1) < fieldsOf(t2); }
-bool operator>(const Time& t1, const Time& t2) noexcept { return fieldsOf(t1) > fieldsOf(t2); }
-bool operator<=(const Time& t1, const Time& t2) noexcept { return fieldsOf(t1) <= fieldsOf(t2); }
-bool operator>=(const Time& t1, const Time& t2) noexcept { return fieldsOf(t1) >= fieldsOf(t2); }
+UtcTime::UtcTime(const LocalTime& time) : UtcTime(time.utcstamp()) {}
 
-UtcTime::UtcTime(const Timestamp& timestamp) : Time(timestamp) {}  // 复用基类的 UTC 分解
-
-UtcTime::UtcTime(const LocalTime& time) : UtcTime(time.localstamp()) {}
+// ============================================================
+// LocalTime：独立值类型，字段按本地时区分解
+// ============================================================
 
 LocalTime::LocalTime(const Timestamp& timestamp) {
   const int64_t total = timestamp.total();
@@ -457,25 +454,61 @@ LocalTime::LocalTime(const Timestamp& timestamp) {
   const int64_t sub = total - seconds * 1000000000ll;
 
   const std::tm r = localtimeOf(static_cast<time_t>(seconds));
-  year_ = r.tm_year + 1900;
-  month_ = r.tm_mon + 1;
-  weekday_ = r.tm_wday;
-  day_ = r.tm_mday;
-  hour_ = r.tm_hour;
-  minute_ = r.tm_min;
-  second_ = r.tm_sec;
-  millisecond_ = static_cast<int>(sub / 1000000);
-  microsecond_ = static_cast<int>((sub / 1000) % 1000);
-  nanosecond_ = static_cast<int>(sub % 1000);
+  time_ = Time(Time::UncheckedTag{}, r.tm_year + 1900, r.tm_mon + 1, r.tm_wday,
+               r.tm_mday, r.tm_hour, r.tm_min, r.tm_sec,
+               static_cast<int>(sub / 1000000),
+               static_cast<int>((sub / 1000) % 1000),
+               static_cast<int>(sub % 1000));
 }
 
 LocalTime::LocalTime(const UtcTime& time) : LocalTime(time.utcstamp()) {}
 
-int LocalTime::utcOffsetSeconds() const {
-  // 本地挂钟字段按 UTC 与按本地两种解释之差即为本地相对 UTC 的偏移
-  const int64_t diff = utcstamp().total() - localstamp().total();
-  return static_cast<int>(diff / 1000000000ll);
+UtcTimestamp LocalTime::utcstamp() const {
+  // 字段按本地时区解释（mktime）得到唯一绝对时刻
+  return UtcTimestamp(Timestamp(time_.localstamp().total()));
 }
+
+LocalTimestamp LocalTime::localstamp() const {
+  return time_.localstamp();
+}
+
+Timespan LocalTime::utcOffset() const {
+  // 字段按 UTC 解释的挂钟纳秒数 - 字段按本地解释得到的真实时刻 = 本地相对 UTC 偏移
+  return Timespan(time_.utcstamp().total() - time_.localstamp().total());
+}
+
+std::string LocalTime::toISO8601(bool includeDividers) const {
+  const int offsetSeconds = static_cast<int>(utcOffset().total() / 1000000000LL);
+  return formatISOBody(time_, offsetSeconds, includeDividers);
+}
+
+// ============================================================
+// 比较运算（逐级比较挂钟字段）
+// ============================================================
+
+namespace {
+
+template <typename T>
+std::tuple<int, int, int, int, int, int, int, int, int> fieldsOf(const T& t) {
+  return std::make_tuple(t.year(), t.month(), t.day(), t.hour(), t.minute(),
+                         t.second(), t.millisecond(), t.microsecond(), t.nanosecond());
+}
+
+}  // namespace
+
+#define PICKUP_DEFINE_TIME_COMPARISONS(Type)                                                 \
+  bool operator==(const Type& t1, const Type& t2) noexcept { return fieldsOf(t1) == fieldsOf(t2); } \
+  bool operator!=(const Type& t1, const Type& t2) noexcept { return fieldsOf(t1) != fieldsOf(t2); } \
+  bool operator<(const Type& t1, const Type& t2) noexcept { return fieldsOf(t1) < fieldsOf(t2); }   \
+  bool operator>(const Type& t1, const Type& t2) noexcept { return fieldsOf(t1) > fieldsOf(t2); }   \
+  bool operator<=(const Type& t1, const Type& t2) noexcept { return fieldsOf(t1) <= fieldsOf(t2); } \
+  bool operator>=(const Type& t1, const Type& t2) noexcept { return fieldsOf(t1) >= fieldsOf(t2); }
+
+PICKUP_DEFINE_TIME_COMPARISONS(Time)
+PICKUP_DEFINE_TIME_COMPARISONS(UtcTime)
+PICKUP_DEFINE_TIME_COMPARISONS(LocalTime)
+
+#undef PICKUP_DEFINE_TIME_COMPARISONS
 
 }  // namespace time
 }  // namespace pickup
