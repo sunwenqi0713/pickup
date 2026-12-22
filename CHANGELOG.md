@@ -4,7 +4,10 @@
 
 ## [Unreleased]
 
-暂无。
+### Changed
+
+- **`Timer` 时长参数类型收窄（源兼容性变更）**：调度接口的 `delay`/`period` 仅接受非 `bool`、宽度不超过 64 位的整型 `Rep` 与标准时长单位（`nano`/`micro`/`milli`/`seconds`/`minutes`/`hours`）；浮点 `Rep` 或自定义 `Period` 在编译期由 `static_assert` 拒绝。
+- **时长转纳秒实现简化**：内部 `tryToNanoseconds` 改为受支持单位的编译期系数表与乘法前溢出检查，移除 128 位乘除与浮点分支；溢出返回 `false`、不修改输出、Timer 抛 `std::invalid_argument` 的行为不变。
 
 ## [1.0.0] - 2026-12-21
 

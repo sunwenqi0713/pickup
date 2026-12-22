@@ -7,6 +7,7 @@
 #include <optional>
 #include <stdexcept>
 
+#include "pickup/time/DurationCast.h"
 #include "pickup/utils/platform.h"
 #include "pickup/timer/TimerTask.h"
 
@@ -37,6 +38,9 @@ class TimerTaskAdapter final : public TimerTask {
  * Timer 对象；销毁后不再触发新任务，正在执行的任务返回后工作线程自行退出。
  * 但【不可】在任务内调用 stop()（会等待自身退出，故抛出 std::runtime_error）。
  *
+ * @note 调度接口的时长参数仅接受非 bool、宽度不超过 64 位的整型 Rep 与标准时长
+ *       单位（nano/micro/milli/seconds/minutes/hours）；浮点 Rep 或自定义 Period
+ *       在编译期由 static_assert 拒绝。
  * @note 所有调度接口的 delay/period 必须非负（重复任务的 period 必须大于 0），
  *       且不得使时间点溢出；违反时抛出 std::invalid_argument。task 为空指针或
  *       函数对象为空同样抛出 std::invalid_argument。
@@ -80,8 +84,8 @@ class PICKUP_API Timer {
 
   /**
    * @brief 在指定延迟后执行一个函数
-   * @tparam Rep 延迟时间类型
-   * @tparam Period 延迟时间精度
+   * @tparam Rep 延迟时间计数类型（非 bool 整型，宽度 ≤ 64 位）
+   * @tparam Period 延迟时间单位（nano/micro/milli/seconds/minutes/hours）
    * @param func  要执行的函数
    * @param delay 延迟时间
    * @return 内部创建的任务句柄，可用于 cancel()（在其触发前）
@@ -96,20 +100,20 @@ class PICKUP_API Timer {
 
   /**
    * @brief 在指定延迟后执行一个定时任务
-   * @tparam Rep 延迟时间类型
-   * @tparam Period 延迟时间精度
+   * @tparam Rep 延迟时间计数类型（非 bool 整型，宽度 ≤ 64 位）
+   * @tparam Period 延迟时间单位（nano/micro/milli/seconds/minutes/hours）
    * @param task  定时任务
    * @param delay 延迟时间
    */
   template <class Rep, class Period>
   void schedule(const TimerTaskPtr& task, const std::chrono::duration<Rep, Period>& delay) {
-    addTask(task, std::chrono::duration_cast<std::chrono::nanoseconds>(delay), std::nullopt, false, false);
+    addTask(task, toTimingNanoseconds(delay), std::nullopt, false, false);
   }
 
   /**
    * @brief 重新调度一个任务：取消其现有排期（若有），改为在 delay 后【一次性】执行
-   * @tparam Rep 延迟时间类型
-   * @tparam Period 延迟时间精度
+   * @tparam Rep 延迟时间计数类型（非 bool 整型，宽度 ≤ 64 位）
+   * @tparam Period 延迟时间单位（nano/micro/milli/seconds/minutes/hours）
    * @param task  要重新调度的任务
    * @param delay 新的延迟时间
    * @note 即使 task 之前未调度，也会将其加入调度。
@@ -118,13 +122,13 @@ class PICKUP_API Timer {
    */
   template <class Rep, class Period>
   void reschedule(const TimerTaskPtr& task, const std::chrono::duration<Rep, Period>& delay) {
-    addTask(task, std::chrono::duration_cast<std::chrono::nanoseconds>(delay), std::nullopt, true, false);
+    addTask(task, toTimingNanoseconds(delay), std::nullopt, true, false);
   }
 
   /**
    * @brief 以固定延迟重复执行任务（fixed-delay）
-   * @tparam Rep 延迟时间类型
-   * @tparam Period 延迟时间精度
+   * @tparam Rep 延迟时间计数类型（非 bool 整型，宽度 ≤ 64 位）
+   * @tparam Period 延迟时间单位（nano/micro/milli/seconds/minutes/hours）
    * @param task  要重复执行的任务
    * @param delay 首次延迟，以及每次执行【完成后】到下次执行的间隔
    * @note 下次执行以上次【完成时刻】为基准，故实际周期会累积任务执行耗时的漂移。
@@ -132,7 +136,7 @@ class PICKUP_API Timer {
    */
   template <class Rep, class Period>
   void scheduleRepeated(const TimerTaskPtr& task, const std::chrono::duration<Rep, Period>& delay) {
-    const auto period = std::chrono::duration_cast<std::chrono::nanoseconds>(delay);
+    const auto period = toTimingNanoseconds(delay);
     addTask(task, period, period, false, false);
   }
 
@@ -151,8 +155,8 @@ class PICKUP_API Timer {
 
   /**
    * @brief 以固定频率重复执行任务（fixed-rate）
-   * @tparam Rep 周期时间类型
-   * @tparam Period 周期时间精度
+   * @tparam Rep 周期时间计数类型（非 bool 整型，宽度 ≤ 64 位）
+   * @tparam Period 周期时间单位（nano/micro/milli/seconds/minutes/hours）
    * @param task   要重复执行的任务
    * @param period 首次延迟，以及相邻两次【计划执行时刻】之间的间隔
    * @note 下次执行以上次【计划时刻】+ period 为基准，不受本次执行耗时影响，长期
@@ -162,7 +166,7 @@ class PICKUP_API Timer {
    */
   template <class Rep, class Period>
   void scheduleAtFixedRate(const TimerTaskPtr& task, const std::chrono::duration<Rep, Period>& period) {
-    const auto p = std::chrono::duration_cast<std::chrono::nanoseconds>(period);
+    const auto p = toTimingNanoseconds(period);
     addTask(task, p, p, false, true);
   }
 
@@ -190,6 +194,17 @@ class PICKUP_API Timer {
   bool isScheduled(const TimerTaskPtr& task) const;
 
  private:
+  // 将任意 chrono duration 安全转为纳秒（不触发有符号整数溢出）；不可表示时抛 invalid_argument
+  template <class Rep, class Period>
+  static std::chrono::nanoseconds toTimingNanoseconds(
+      const std::chrono::duration<Rep, Period>& duration) {
+    std::chrono::nanoseconds ns{};
+    if (!time::detail::tryToNanoseconds(duration, ns)) {
+      throw std::invalid_argument("Timer: duration is out of representable nanosecond range");
+    }
+    return ns;
+  }
+
   // schedule/reschedule/scheduleRepeated/scheduleAtFixedRate 的公共实现：加锁校验、
   // 登记并按需唤醒。repeat 非空表示重复任务；reschedule 为 true 时先移除旧的同一
   // 任务；fixedRate 区分重复任务的重排基准。

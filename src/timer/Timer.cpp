@@ -130,11 +130,16 @@ void Timer::Impl::joinWorker() noexcept {
 }
 
 void Timer::Impl::setExceptionHandler(ExceptionHandler handler) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (destroyed_) {
-    throw std::invalid_argument("timer destroyed");
+  ExceptionHandler oldHandler;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (destroyed_) {
+      throw std::invalid_argument("timer destroyed");
+    }
+    // 旧处理器可能持有用户对象；其析构（捕获对象释放）放在锁外，避免回调重入死锁
+    oldHandler = std::move(exceptionHandler_);
+    exceptionHandler_ = std::move(handler);
   }
-  exceptionHandler_ = std::move(handler);
 }
 
 bool Timer::Impl::cancel(const TimerTaskPtr& task) noexcept {
@@ -224,6 +229,8 @@ void Timer::Impl::runLoop() {
 
   Token token{std::chrono::steady_clock::time_point{}, std::nullopt, nullptr};
   while (true) {
+    // 保存本轮不再需要保留引用的任务，离开锁后再释放（其析构可能回调 Timer）
+    Token finished;
     {
       std::unique_lock<std::mutex> lock(mutex_);
 
@@ -252,10 +259,20 @@ void Timer::Impl::runLoop() {
             tokens_.insert(token);
           }
         }
+        // 取出任务引用后在锁外释放：周期任务若已被取消/重排，或调用方已释放其句柄，
+        // 直接在本锁内赋值 token 可能触发任务析构并重入 Timer（如 isScheduled）导致死锁
+        finished.task = std::move(token.task);
         token = {std::chrono::steady_clock::time_point{}, std::nullopt, nullptr};
 
         if (tokens_.empty()) {
           wakeUpTime_ = std::chrono::steady_clock::time_point{};
+          if (finished.task) {
+            // 空闲等待可能持续到下次调度或 stop；先在锁外释放上一轮任务句柄，
+            // 避免用户任务析构被无限期推迟（及析构回调重入死锁）
+            lock.unlock();
+            finished.task.reset();
+            lock.lock();
+          }
           condition_.wait(lock, [this] { return destroyed_ || !tokens_.empty(); });
         }
       }
@@ -276,14 +293,20 @@ void Timer::Impl::runLoop() {
           break;
         }
 
-        wakeUpTime_ = first.scheduledTime;
-        condition_.wait_until(lock, first.scheduledTime);
+        // wait_until 会释放互斥锁；跨越等待边界前必须复制时间值，不能继续引用
+        // 可能被其他线程 cancel()/stop() 删除的 tokens_ 节点
+        const auto deadline = first.scheduledTime;
+        wakeUpTime_ = deadline;
+        condition_.wait_until(lock, deadline);
       }
 
       if (destroyed_) {
         break;
       }
     }
+
+    // 锁外释放上一轮任务的句柄
+    finished.task.reset();
 
     if (token.task) {
       // 异常在锁外交给可设置的处理器处理，避免单个任务失败中断定时线程

@@ -26,6 +26,8 @@ ThreadPool::~ThreadPool() {
 void ThreadPool::setMaxQueueSize(size_t maxSize) {
   std::lock_guard<std::mutex> lock(mutex_);
   maxQueueSize_ = maxSize;
+  // 容量调整可能解除队满阻塞，统一唤醒等待空位的提交者重新检查谓词
+  notFull_.notify_all();
 }
 
 void ThreadPool::start(size_t numThreads) {
@@ -37,9 +39,10 @@ void ThreadPool::start(size_t numThreads) {
   if (numThreads == 0) numThreads = kDefaultThreadNum;
   if (numThreads > kMaxThreadNum) numThreads = kMaxThreadNum;
 
-  state_ = State::Running;
+  // threads_ 的准备也受异常保护：分配失败时状态必须保持 Stopped
   threads_.clear();
   threads_.reserve(numThreads);
+  state_ = State::Running;
   try {
     for (size_t i = 0; i < numThreads; ++i) {
       threads_.emplace_back([this, id = i]() { threadFunc(id); });
@@ -59,6 +62,7 @@ void ThreadPool::start(size_t numThreads) {
     workerIds_.clear();
     state_ = State::Stopped;
     drainCv_.notify_all();
+    stoppedCv_.notify_all();
     notFull_.notify_all();
     throw;
   }
@@ -66,13 +70,19 @@ void ThreadPool::start(size_t numThreads) {
 
 void ThreadPool::stop() {
   std::vector<std::thread> threads;
+  std::deque<Task> discarded;
   {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (state_ != State::Running) {
-      return;  // 未启动或已停止，幂等返回
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (state_ == State::Stopped) {
+      return;  // 已停止，幂等返回
     }
     if (workerIds_.count(std::this_thread::get_id()) != 0) {
       throw std::logic_error("ThreadPool::stop() cannot be called from a worker thread");
+    }
+    if (state_ == State::Stopping) {
+      // 另一个线程正在停止：等待其完成 join 与状态更新，保证返回时工作线程已退出
+      stoppedCv_.wait(lock, [this] { return state_ == State::Stopped; });
+      return;
     }
     state_ = State::Stopping;
     notEmpty_.notify_all();
@@ -87,13 +97,15 @@ void ThreadPool::stop() {
 
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    queue_.clear();  // 丢弃尚未执行的任务
+    queue_.swap(discarded);  // 丢弃尚未执行的任务；析构放到锁外
     pendingCount_ = 0;
     workerIds_.clear();
     state_ = State::Stopped;
     drainCv_.notify_all();
+    stoppedCv_.notify_all();
     notFull_.notify_all();
   }
+  // discarded 在此析构：任务捕获对象析构时即使回调 ThreadPool 也不会死锁
 }
 
 bool ThreadPool::isRunning() const {
@@ -149,6 +161,10 @@ bool ThreadPool::tryAddTask(Task task, std::chrono::milliseconds timeout) {
 void ThreadPool::waitForAllDone() {
   // 与任务执行完成通知使用同一把 mutex_，避免丢失唤醒
   std::unique_lock<std::mutex> lock(mutex_);
+  if (workerIds_.count(std::this_thread::get_id()) != 0) {
+    throw std::logic_error(
+        "ThreadPool::waitForAllDone() cannot be called from a worker thread");
+  }
   drainCv_.wait(lock, [this] { return pendingCount_ == 0 || state_ == State::Stopped; });
 }
 

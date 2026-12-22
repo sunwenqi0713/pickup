@@ -56,6 +56,7 @@ class PICKUP_API ThreadPool {
   /**
    * @brief 设置任务队列最大容量
    * @param maxSize 最大容量（0 表示无限制；线程安全）
+   * @note 增大容量或改为无限制时会唤醒因队列满而阻塞的 addTask()/tryAddTask() 调用者
    */
   void setMaxQueueSize(size_t maxSize);
 
@@ -69,6 +70,7 @@ class PICKUP_API ThreadPool {
    * @brief 停止线程池，等待所有线程退出（线程安全，幂等）
    * @note 队列中尚未执行的任务会被丢弃（不执行）。如需等待队列清空，先调用
    *       waitForAllDone()
+   * @note 并发调用时，后到达的调用者会等待正在进行的停止流程完成后再返回
    * @throws std::logic_error 在工作线程任务内部调用
    */
   void stop();
@@ -122,6 +124,7 @@ class PICKUP_API ThreadPool {
   /**
    * @brief 等待当前所有已提交的任务全部执行完毕
    * @note 等待期间仍可继续提交新任务；stop() 后会立即返回
+   * @throws std::logic_error 在工作线程任务内部调用（等待自身完成会永久阻塞）
    */
   void waitForAllDone();
 
@@ -143,7 +146,8 @@ class PICKUP_API ThreadPool {
   mutable std::mutex mutex_;        ///< 统一保护 state_、queue_、threads_、pendingCount_ 等
   std::condition_variable notEmpty_;
   std::condition_variable notFull_;
-  std::condition_variable drainCv_;  ///< 与 mutex_ 配套，用于 waitForAllDone
+  std::condition_variable drainCv_;   ///< 与 mutex_ 配套，用于 waitForAllDone
+  std::condition_variable stoppedCv_; ///< 与 mutex_ 配套，并发 stop() 等待停止完成
 
   size_t pendingCount_{0};          ///< 队列中 + 正在执行的任务总数（由 mutex_ 保护）
   std::vector<std::thread> threads_;

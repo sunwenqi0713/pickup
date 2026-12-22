@@ -21,7 +21,10 @@ namespace plugin {
  *
  * - 支持从动态库加载或直接注册已有插件实例
  * - 两阶段初始化：先加载创建，后统一初始化
- * - 线程安全：所有公共方法均通过内部互斥锁保护
+ * - 注册阶段与初始化阶段分离：`initializePlugins()` 成功（或进行中）后禁止继续
+ *   加载/注册新插件；`destroyAll()` 清空后恢复可注册状态
+ * - 线程安全：内部互斥锁保护状态；插件实现（initialize/shutdown）与错误回调
+ *   均在锁外调用，回调中可安全查询管理器状态
  */
 class PICKUP_API PluginManager {
  public:
@@ -43,7 +46,8 @@ class PICKUP_API PluginManager {
    * @brief 直接注册一个已有的插件实例
    * @param name   插件名称
    * @param plugin 插件实例
-   * @note 适用于非动态库的插件，如静态注册或测试
+   * @note 适用于非动态库的插件，如静态注册或测试；初始化开始后注册会被拒绝并
+   *       通过错误回调诊断
    */
   void addPlugin(const std::string& name, std::shared_ptr<Plugin> plugin);
 
@@ -57,7 +61,8 @@ class PICKUP_API PluginManager {
   /**
    * @brief 初始化所有已加载的插件
    * @return 全部初始化成功返回 true；失败时已初始化的插件不会被回滚
-   * @note 重复调用无效（幂等）
+   * @note 重复调用无效（幂等）；`initialize()` 在锁外逐个调用。成功或失败前的
+   *       初始化进行期间不接受新的插件注册
    */
   [[nodiscard]] bool initializePlugins();
 
@@ -99,8 +104,10 @@ class PICKUP_API PluginManager {
   std::unordered_map<std::string, std::shared_ptr<Plugin>> index_;  ///< 名称索引
   mutable std::mutex mutex_;
   mutable std::mutex callbackMutex_;  ///< 保护 errorCallback_
+  std::mutex initMutex_;              ///< 串行化 initializePlugins/destroyAll
   ErrorCallback errorCallback_;
   bool initialized_{false};
+  bool initializing_{false};  ///< initializePlugins 执行中（禁止注册）
 };
 
 }  // namespace plugin

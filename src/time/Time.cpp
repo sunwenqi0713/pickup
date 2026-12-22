@@ -72,11 +72,40 @@ int dayOfYear(int year, int month, int day) noexcept {
   return doy;
 }
 
-// 向下取整除法（用于处理负时间戳的秒/亚秒分解）
-int64_t floorDiv(int64_t a, int64_t b) noexcept {
-  int64_t q = a / b;
-  if ((a % b != 0) && ((a < 0) != (b < 0))) --q;
-  return q;
+// 安全拆分时间戳为整秒与正亚秒（[0, 1e9)），避免 floor 除法后再乘 1e9 时溢出 int64_t
+struct SplitTimestamp {
+  int64_t seconds;
+  int64_t sub;
+};
+
+SplitTimestamp splitTimestamp(int64_t total) noexcept {
+  int64_t seconds = total / 1000000000ll;
+  int64_t sub = total % 1000000000ll;
+  if (sub < 0) {
+    sub += 1000000000ll;
+    --seconds;
+  }
+  return {seconds, sub};
+}
+
+// 公历日期到 Unix 纪元天数的换算（Howard Hinnant days_from_civil），
+// 不依赖 mktime/timegm 对 1970 年之前或平台范围外日期的支持差异。
+int64_t daysFromCivil(int year, unsigned month, unsigned day) noexcept {
+  year -= month <= 2;
+  const int era = (year >= 0 ? year : year - 399) / 400;
+  const unsigned yoe = static_cast<unsigned>(year - era * 400);
+  const unsigned doy =
+      (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1;
+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return static_cast<int64_t>(era) * 146097 + static_cast<int64_t>(doe) - 719468;
+}
+
+// 将挂钟字段按 UTC 解释为自 Unix 纪元起的秒数（全平台一致，不依赖 CRT 范围）
+int64_t wallClockSeconds(int year, int month, int day, int hour, int minute, int second) noexcept {
+  const int64_t days = daysFromCivil(year, static_cast<unsigned>(month),
+                                     static_cast<unsigned>(day));
+  return days * 86400LL + static_cast<int64_t>(hour) * 3600LL +
+         static_cast<int64_t>(minute) * 60LL + static_cast<int64_t>(second);
 }
 
 std::tm toTm(int year, int month, int day, int hour, int minute, int second) noexcept {
@@ -212,11 +241,10 @@ Time::Time(int year, int month, int day, int hour, int minute, int second,
 }
 
 Time::Time(const Timestamp& timestamp) {
-  const int64_t total = timestamp.total();
-  const int64_t seconds = floorDiv(total, 1000000000ll);
-  const int64_t sub = total - seconds * 1000000000ll;
+  const SplitTimestamp split = splitTimestamp(timestamp.total());
+  const int64_t sub = split.sub;
 
-  const std::tm r = gmtimeOf(static_cast<time_t>(seconds));
+  const std::tm r = gmtimeOf(static_cast<time_t>(split.seconds));
   year_ = r.tm_year + 1900;
   month_ = r.tm_mon + 1;
   weekday_ = r.tm_wday;
@@ -448,37 +476,59 @@ UtcTime::UtcTime(const LocalTime& time) : UtcTime(time.utcstamp()) {}
 // LocalTime：独立值类型，字段按本地时区分解
 // ============================================================
 
-LocalTime::LocalTime(const Timestamp& timestamp) {
-  const int64_t total = timestamp.total();
-  const int64_t seconds = floorDiv(total, 1000000000ll);
-  const int64_t sub = total - seconds * 1000000000ll;
-
-  const std::tm r = localtimeOf(static_cast<time_t>(seconds));
-  time_ = Time(Time::UncheckedTag{}, r.tm_year + 1900, r.tm_mon + 1, r.tm_wday,
-               r.tm_mday, r.tm_hour, r.tm_min, r.tm_sec,
-               static_cast<int>(sub / 1000000),
-               static_cast<int>((sub / 1000) % 1000),
-               static_cast<int>(sub % 1000));
+LocalTime::LocalTime(const Timestamp& timestamp) : timestamp_(timestamp) {
+  updateLocalView();
 }
 
 LocalTime::LocalTime(const UtcTime& time) : LocalTime(time.utcstamp()) {}
 
-UtcTimestamp LocalTime::utcstamp() const {
-  // 字段按本地时区解释（mktime）得到唯一绝对时刻
-  return UtcTimestamp(Timestamp(time_.localstamp().total()));
+LocalTime::LocalTime(int year, int month, int day, int hour, int minute, int second,
+                     int millisecond, int microsecond, int nanosecond) {
+  const Time fields(year, month, day, hour, minute, second, millisecond, microsecond,
+                    nanosecond);
+  initializeFromLocalFields(fields);
 }
 
-LocalTimestamp LocalTime::localstamp() const {
-  return time_.localstamp();
+LocalTime::LocalTime(const Time& time) { initializeFromLocalFields(time); }
+
+void LocalTime::initializeFromLocalFields(const Time& fields) {
+  std::tm t = toTm(fields.year(), fields.month(), fields.day(), fields.hour(),
+                   fields.minute(), fields.second());
+  const time_t seconds = std::mktime(&t);
+  const int64_t ns = checkedTimestampNs(seconds, fields.millisecond(), fields.microsecond(),
+                                        fields.nanosecond());
+  timestamp_ = Timestamp(ns);
+  updateLocalView();
 }
 
-Timespan LocalTime::utcOffset() const {
-  // 字段按 UTC 解释的挂钟纳秒数 - 字段按本地解释得到的真实时刻 = 本地相对 UTC 偏移
-  return Timespan(time_.utcstamp().total() - time_.localstamp().total());
+void LocalTime::updateLocalView() {
+  const SplitTimestamp split = splitTimestamp(timestamp_.total());
+  const std::tm r = localtimeOf(static_cast<time_t>(split.seconds));
+  time_ = Time(Time::UncheckedTag{}, r.tm_year + 1900, r.tm_mon + 1, r.tm_wday, r.tm_mday,
+               r.tm_hour, r.tm_min, r.tm_sec, static_cast<int>(split.sub / 1000000),
+               static_cast<int>((split.sub / 1000) % 1000), static_cast<int>(split.sub % 1000));
+
+  // 偏移 = 挂钟字段按 UTC 解释的秒数 - 实际绝对时刻秒数（含夏令时，随构造时刻确定）
+  const int64_t wallSeconds = wallClockSeconds(time_.year(), time_.month(), time_.day(),
+                                               time_.hour(), time_.minute(), time_.second());
+  const int64_t offsetSeconds = wallSeconds - split.seconds;
+  // 合理时区偏移在 ±24h 内；若 CRT 因时间超出其支持范围导致分解失败（字段异常），
+  // 回退为 0 偏移而不是做可能溢出的纳秒乘法
+  if (offsetSeconds < -86400LL || offsetSeconds > 86400LL) {
+    offset_ = Timespan::zero();
+  } else {
+    offset_ = Timespan(offsetSeconds * 1000000000LL);
+  }
 }
+
+UtcTimestamp LocalTime::utcstamp() const { return UtcTimestamp(timestamp_); }
+
+LocalTimestamp LocalTime::localstamp() const { return LocalTimestamp(timestamp_); }
+
+Timespan LocalTime::utcOffset() const { return offset_; }
 
 std::string LocalTime::toISO8601(bool includeDividers) const {
-  const int offsetSeconds = static_cast<int>(utcOffset().total() / 1000000000LL);
+  const int offsetSeconds = static_cast<int>(offset_.total() / 1000000000LL);
   return formatISOBody(time_, offsetSeconds, includeDividers);
 }
 
@@ -506,9 +556,28 @@ std::tuple<int, int, int, int, int, int, int, int, int> fieldsOf(const T& t) {
 
 PICKUP_DEFINE_TIME_COMPARISONS(Time)
 PICKUP_DEFINE_TIME_COMPARISONS(UtcTime)
-PICKUP_DEFINE_TIME_COMPARISONS(LocalTime)
 
 #undef PICKUP_DEFINE_TIME_COMPARISONS
+
+// LocalTime 表示唯一绝对时刻（夏令时回拨时相同挂钟字段对应不同时刻），按绝对时刻比较
+bool operator==(const LocalTime& t1, const LocalTime& t2) noexcept {
+  return t1.timestamp_.total() == t2.timestamp_.total();
+}
+bool operator!=(const LocalTime& t1, const LocalTime& t2) noexcept {
+  return t1.timestamp_.total() != t2.timestamp_.total();
+}
+bool operator<(const LocalTime& t1, const LocalTime& t2) noexcept {
+  return t1.timestamp_.total() < t2.timestamp_.total();
+}
+bool operator>(const LocalTime& t1, const LocalTime& t2) noexcept {
+  return t1.timestamp_.total() > t2.timestamp_.total();
+}
+bool operator<=(const LocalTime& t1, const LocalTime& t2) noexcept {
+  return t1.timestamp_.total() <= t2.timestamp_.total();
+}
+bool operator>=(const LocalTime& t1, const LocalTime& t2) noexcept {
+  return t1.timestamp_.total() >= t2.timestamp_.total();
+}
 
 }  // namespace time
 }  // namespace pickup

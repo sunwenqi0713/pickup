@@ -3,6 +3,7 @@
 #include <chrono>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "pickup/utils/platform.h"
 
@@ -302,13 +303,17 @@ class PICKUP_API UtcTime {
 };
 
 /**
- * @brief 本地时区日期时间（独立值类型，表示唯一绝对时刻，字段按系统本地时区分解）
+ * @brief 本地时区日期时间（独立值类型，表示唯一绝对时刻，字段按构造时系统本地时区分解）
  *
  * 与 Time 无继承关系：可自由拷贝/移动，但不存在切片或隐式降级的可能。
- * - 字段构造按本地时区挂钟字段解释（具体偏移由系统时区规则决定）；
- * - 由 Timestamp / chrono 时间点构造时按本地时区分解；
+ * 内部以绝对时刻 Timestamp 作为唯一事实来源，并保存构造时的本地挂钟字段与 UTC
+ * 偏移快照：utcstamp()/chrono()/比较/相减均基于绝对时刻，不受之后系统时区变更影响；
+ * 字段读取、格式化与 toISO8601() 使用快照（不会随时间或时区变化）。
+ * - 由 Timestamp / chrono 时间点 / UtcTime 构造时按构造时系统本地时区规则分解；
+ * - 字段构造（含自 Time 构造）按构造时系统本地时区解释字段（重复/跳过的本地时间
+ *   遵循系统 mktime 规则）；
  * - 与 UtcTime 之间的构造按绝对时刻换算（显式转换）；
- * - 偏移算术按绝对时刻平移后重新分解为本地字段，结果仍为 LocalTime，
+ * - 偏移算术按绝对时刻平移后按当前系统本地时区重新分解，结果仍为 LocalTime，
  *   跨夏令时切换时仍保持实际经过时长；两实例相减得实际经过的 Timespan。
  *
  * @note 非线程安全。
@@ -321,10 +326,10 @@ class PICKUP_API LocalTime {
   /**
    * @brief 从本地挂钟字段构造
    * @throws std::invalid_argument 任一字段越界（校验规则同 Time）
+   * @note 字段按构造时系统本地时区解释为唯一绝对时刻
    */
   explicit LocalTime(int year, int month, int day, int hour = 0, int minute = 0,
-                     int second = 0, int millisecond = 0, int microsecond = 0, int nanosecond = 0)
-      : time_(year, month, day, hour, minute, second, millisecond, microsecond, nanosecond) {}
+                     int second = 0, int millisecond = 0, int microsecond = 0, int nanosecond = 0);
 
   /** @brief 由绝对时刻按本地时区分解 */
   explicit LocalTime(const Timestamp& timestamp);
@@ -334,8 +339,8 @@ class PICKUP_API LocalTime {
       : LocalTime(Timestamp(time_point)) {}
   /** @brief 由 UTC 时间按绝对时刻换算为等价的本地时间 */
   explicit LocalTime(const UtcTime& time);
-  /** @brief 沿用 Time 的挂钟字段并按本地时区解释（不做时刻换算） */
-  explicit LocalTime(const Time& time) noexcept : time_(time) {}
+  /** @brief 沿用 Time 的挂钟字段并按构造时本地时区解释（不做时刻换算） */
+  explicit LocalTime(const Time& time);
 
   LocalTime(const LocalTime&) noexcept = default;
   LocalTime(LocalTime&&) noexcept = default;
@@ -374,17 +379,17 @@ class PICKUP_API LocalTime {
   int     nanosecond()  const noexcept { return time_.nanosecond(); }
 
   /** @brief 对象表示的绝对时刻（UTC）
-   *  @throws std::overflow_error 结果超出 int64 纳秒范围，或字段在本地时区无法表示
+   *  @throws std::overflow_error 结果超出 int64 纳秒范围
    */
   UtcTimestamp utcstamp() const;
   /** @brief 与 utcstamp() 相同的绝对时刻，返回带 LocalTimestamp 标签的副本（兼容旧接口）
    *  @throws std::overflow_error 结果超出 int64 纳秒范围
    */
   LocalTimestamp localstamp() const;
-  /** @brief 本挂钟读数所在本地时区相对 UTC 的偏移（东区为正），受夏令时规则影响 */
+  /** @brief 构造时本挂钟读数相对 UTC 的偏移快照（东区为正），不随时区变更变化 */
   Timespan utcOffset() const;
 
-  /** @brief 返回对象挂钟字段的无时区副本（不做时区换算） */
+  /** @brief 返回构造时挂钟字段的无时区快照副本 */
   Time civil() const noexcept { return time_; }
 
   /** @brief 按本地字段和 strftime 格式串格式化（支持 %3f/%6f/%9f，见 Time::formatted） */
@@ -398,10 +403,19 @@ class PICKUP_API LocalTime {
   }
 
   /** @brief 交换两个实例 */
-  void swap(LocalTime& other) noexcept { time_.swap(other.time_); }
+  void swap(LocalTime& other) noexcept {
+    std::swap(timestamp_, other.timestamp_);
+    time_.swap(other.time_);
+    offset_.swap(other.offset_);
+  }
 
  private:
-  Time time_;
+  void initializeFromLocalFields(const Time& fields);
+  void updateLocalView();
+
+  Timestamp timestamp_;  ///< 唯一绝对时刻
+  Time time_;            ///< 构造时的本地挂钟字段快照
+  Timespan offset_;      ///< 构造时本地相对 UTC 的偏移快照
 };
 
 inline void swap(Time& t1, Time& t2) noexcept { t1.swap(t2); }

@@ -49,8 +49,15 @@ SignalHandler::CallbackId SignalHandler::onShutdown(std::function<void()> callba
 
 void SignalHandler::removeShutdownCallback(CallbackId id) {
   if (id == 0) return;
-  std::lock_guard<std::mutex> lock(callbackMutex_);
-  callbacks_.erase(id);
+  std::function<void()> removed;
+  {
+    std::lock_guard<std::mutex> lock(callbackMutex_);
+    auto it = callbacks_.find(id);
+    if (it == callbacks_.end()) return;
+    // 锁外销毁用户回调捕获对象，避免其析构期间回调 SignalHandler 造成死锁
+    removed = std::move(it->second);
+    callbacks_.erase(it);
+  }
 }
 
 void SignalHandler::checkSignals() {

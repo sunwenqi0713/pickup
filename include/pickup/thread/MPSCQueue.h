@@ -95,29 +95,55 @@ class MPSCQueue {
   /**
    * @brief 尝试以拷贝方式入队
    * @param item 要入队的元素
-   * @return 成功返回 true，队列已满返回 false
+   * @return 成功返回 true，队列已满返回 false（不拷贝 item）
    * @note 多生产者并发安全
    */
   bool tryPush(const T& item) { return emplace(item); }
 
   /**
    * @brief 尝试以移动方式入队
-   * @param item 要入队的元素（移动后源对象失效）
-   * @return 成功返回 true，队列已满返回 false
-   * @note 多生产者并发安全
+   * @param item 要入队的元素
+   * @return 成功返回 true，队列已满返回 false（不移动 item，源对象保持不变）
+   * @note 多生产者并发安全；先抢占槽位（nothrow 移动构造）再移动，保证失败不消费源对象
    */
-  bool tryPush(T&& item) { return emplace(std::move(item)); }
+  bool tryPush(T&& item) {
+    std::size_t head = head_.load(std::memory_order_relaxed);
+    for (;;) {
+      Slot& slot = slots_[index(head)];
+      const std::size_t seq = slot.sequence.load(std::memory_order_acquire);
+      const std::intptr_t diff =
+          static_cast<std::intptr_t>(seq) - static_cast<std::intptr_t>(head);
+      if (diff == 0) {
+        if (head_.compare_exchange_weak(head, head + 1, std::memory_order_relaxed)) {
+          // 抢占成功后槽位唯一归属当前生产者；T 满足 nothrow move constructible
+          new (slot.ptr()) T(std::move(item));
+          slot.sequence.store(head + 1, std::memory_order_release);
+          return true;
+        }
+      } else if (diff < 0) {
+        return false;  // 队列已满，未触碰 item
+      } else {
+        head = head_.load(std::memory_order_relaxed);
+      }
+    }
+  }
 
   /**
    * @brief 尝试在队尾原地构造一个元素
    * @tparam Args 构造参数类型
    * @param args  转发给元素构造函数的参数
    * @return 成功返回 true，队列已满返回 false
-   * @note 多生产者并发安全。元素先在局部构造再抢占槽位，构造抛出异常时
-   *       不会在队列中留下无法消费的空洞。
+   * @note 多生产者并发安全。先检查队列已满再构造局部元素，避免确定失败时消费
+   *       移动参数；若构造抛异常，尚未占用任何共享状态，队列保持不变。
+   *       多生产者竞争最后一个槽位时，参数可能已构造/移动但最终返回 false。
    */
   template <typename... Args>
   bool emplace(Args&&... args) {
+    // 满队列时提前返回，不构造元素（不消费 std::move 传入的源对象）
+    if (isFullApprox()) {
+      return false;
+    }
+
     // 先在局部完成构造：若构造函数抛异常，尚未占用任何共享状态
     T value(std::forward<Args>(args)...);
 
@@ -220,6 +246,13 @@ class MPSCQueue {
       n |= n >> 32;
     }
     return n + 1;
+  }
+
+  /** @brief 判断队列是否已满（调用方无需持锁；并发下为近似判断） */
+  bool isFullApprox() const {
+    const std::size_t head = head_.load(std::memory_order_acquire);
+    const std::size_t tail = tail_.load(std::memory_order_acquire);
+    return head >= tail && (head - tail) >= capacity_;
   }
 
   std::size_t index(std::size_t pos) const { return pos & mask_; }

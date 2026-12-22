@@ -7,8 +7,16 @@ namespace pickup {
 namespace application {
 
 Application::Application(const std::string& name)
-    : name_(name), signalHandler_(SignalHandler::getInstance()) {
-  shutdownCallbackId_ = signalHandler_.onShutdown([this]() { this->quit(); });
+    : name_(name), state_(std::make_shared<ShutdownState>()),
+      signalHandler_(SignalHandler::getInstance()) {
+  // 回调只捕获共享退出状态，不捕获 Application 裸指针；SignalHandler 的快照分发
+  // 可能在 Application 析构后才执行到已复制的回调（此时共享状态仍由快照持有）
+  std::shared_ptr<ShutdownState> state = state_;
+  shutdownCallbackId_ = signalHandler_.onShutdown([state]() {
+    state->running.store(false);
+    std::lock_guard<std::mutex> lock(state->mutex);
+    state->cv.notify_all();
+  });
 }
 
 Application::~Application() {
@@ -34,6 +42,7 @@ size_t Application::componentCount() const {
 }
 
 bool Application::start() {
+  std::lock_guard<std::mutex> lifecycle(lifecycleMutex_);
   // compare_exchange_strong 保证并发调用原子性，防止重复启动
   bool expected = false;
   if (!started_.compare_exchange_strong(expected, true)) {
@@ -45,21 +54,22 @@ bool Application::start() {
     return false;
   }
 
-  running_ = true;
+  state_->running.store(true);
   return true;
 }
 
 void Application::stop() {
+  std::lock_guard<std::mutex> lifecycle(lifecycleMutex_);
   // compare_exchange_strong 保证只有一个调用者真正执行停止逻辑
   bool expected = true;
   if (!started_.compare_exchange_strong(expected, false)) {
     return;  // 未启动或已停止
   }
 
+  state_->running.store(false);
   {
-    std::lock_guard<std::mutex> lock(shutdownMutex_);
-    running_ = false;
-    shutdownCv_.notify_all();
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    state_->cv.notify_all();
   }
 
   stopComponents();
@@ -76,9 +86,9 @@ int Application::run() {
 }
 
 void Application::quit() {
-  std::lock_guard<std::mutex> lock(shutdownMutex_);
-  running_ = false;
-  shutdownCv_.notify_all();
+  state_->running.store(false);
+  std::lock_guard<std::mutex> lock(state_->mutex);
+  state_->cv.notify_all();
 }
 
 bool Application::startComponents() {
@@ -125,19 +135,19 @@ void Application::stopComponents() {
 }
 
 void Application::waitForShutdown() {
-  // 使用独立 shutdownMutex_，不阻塞组件管理操作（mutex_）
-  std::unique_lock<std::mutex> lock(shutdownMutex_);
-  while (running_.load()) {
+  // 退出状态由共享 ShutdownState 维护，与回调分发解耦
+  std::unique_lock<std::mutex> lock(state_->mutex);
+  while (state_->running.load()) {
     if (signalHandler_.shouldShutdown()) {
-      // 在释放 shutdownMutex_ 后安全分发回调（回调中的 quit() 会重新加该锁）
+      // 在释放锁后安全分发回调（回调不会访问 Application 裸指针）
       lock.unlock();
       signalHandler_.checkSignals();
       lock.lock();
-      running_ = false;
+      state_->running.store(false);
       break;
     }
     // 每 100ms 检查一次系统信号（如 Ctrl+C）
-    shutdownCv_.wait_for(lock, std::chrono::milliseconds(100));
+    state_->cv.wait_for(lock, std::chrono::milliseconds(100));
   }
   // 不在此处调用 stop()，由 run() 统一负责
 }

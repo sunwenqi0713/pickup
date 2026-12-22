@@ -122,12 +122,24 @@ class PICKUP_API Application {
   void quit();
 
   /** @brief 获取运行状态 */
-  bool isRunning() const { return running_.load(); }
+  bool isRunning() const { return state_->running.load(); }
 
   /** @brief 获取应用名称 */
   const std::string& name() const { return name_; }
 
  private:
+  /**
+   * @brief 与 Application 实例生命周期解耦的退出状态
+   *
+   * SignalHandler 回调只捕获该共享状态的 shared_ptr，不持有 Application 裸指针；
+   * 即使回调已被复制并在 Application 析构后才执行，也不会访问已释放对象。
+   */
+  struct ShutdownState {
+    std::atomic<bool> running{false};
+    std::mutex mutex;
+    std::condition_variable cv;
+  };
+
   bool startComponents();
   void stopComponents();
   void waitForShutdown();
@@ -137,14 +149,13 @@ class PICKUP_API Application {
 
  private:
   std::string name_;
-  std::atomic<bool> running_{false};
   std::atomic<bool> started_{false};
+  std::shared_ptr<ShutdownState> state_;
 
   std::vector<Component::Ptr> components_;
 
   mutable std::mutex mutex_;           ///< 保护 components_ 列表
-  mutable std::mutex shutdownMutex_;   ///< 保护 shutdown 信号，与 mutex_ 分离
-  std::condition_variable shutdownCv_; ///< 与 shutdownMutex_ 配合使用
+  std::mutex lifecycleMutex_;          ///< 串行化 start()/stop()，避免并发启停状态错乱
 
   SignalHandler& signalHandler_;
   SignalHandler::CallbackId shutdownCallbackId_{0};

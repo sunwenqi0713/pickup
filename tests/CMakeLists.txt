@@ -60,6 +60,7 @@ set(TEST_SOURCES
     numericTest.cpp
     ObserverTest.cpp
     PluginManagerTest.cpp
+    ReviewFixTest.cpp
     SPSCQueueTest.cpp
     ScopeGuardTest.cpp
     SemaphoreTest.cpp
