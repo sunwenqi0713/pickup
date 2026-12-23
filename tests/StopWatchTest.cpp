@@ -55,16 +55,19 @@ TEST(StopWatchTest, Reset) {
 
 TEST(StopWatchTest, Restart) {
   StopWatch sw(StopWatch::Started);
-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
   sw.stop();
-  auto before = sw.elapsedMs();
+  const auto before = sw.elapsedMs();
   EXPECT_GE(before, 1);
+
   sw.restart();
   EXPECT_TRUE(sw.isRunning());
+  // restart 立即清空已累计耗时并重新计时（不依赖 sleep_for 的跨平台精度）
+  EXPECT_LT(sw.elapsedMs(), before);
+
   std::this_thread::sleep_for(std::chrono::milliseconds(5));
   sw.stop();
-  // After restart, elapsed should be much less than before
-  EXPECT_LT(sw.elapsedMs(), before + 10);
+  EXPECT_GE(sw.elapsedMs(), 1);
 }
 
 TEST(StopWatchTest, ElapsedSeconds) {

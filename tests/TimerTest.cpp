@@ -44,6 +44,7 @@ TEST(TimerTest, ScheduleOrder) {
     executionOrder.push_back(2);
   }, std::chrono::milliseconds(5));
   std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  std::lock_guard<std::mutex> lock(orderMutex);
   ASSERT_EQ(executionOrder.size(), 2);
   EXPECT_EQ(executionOrder[0], 2);  // 5ms task executed first
   EXPECT_EQ(executionOrder[1], 1);  // 20ms task executed second

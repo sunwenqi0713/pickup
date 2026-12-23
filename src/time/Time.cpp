@@ -40,17 +40,29 @@ int daysInMonth(int year, int month) noexcept {
 }
 
 // 将秒与亚秒分量合成为纳秒时间戳，越界抛出 overflow_error
-int64_t checkedTimestampNs(time_t seconds, int millisecond, int microsecond, int nanosecond) {
+int64_t checkedTimestampNs(int64_t seconds, int millisecond, int microsecond, int nanosecond) {
   constexpr int64_t kNsPerSecond = 1000000000LL;
-  const int64_t sec = static_cast<int64_t>(seconds);
   constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
   constexpr int64_t kMin = std::numeric_limits<int64_t>::min();
-  if (sec > kMax / kNsPerSecond || sec < kMin / kNsPerSecond) {
-    throw std::overflow_error("Time: timestamp out of int64 nanosecond range");
-  }
-  const int64_t base = sec * kNsPerSecond;
+  // 截断除法得到可表示的整秒范围；负数方向需额外允许再前一秒，用亚秒分量补足到 kMin
+  constexpr int64_t kMaxSecond = kMax / kNsPerSecond;  // 9223372036
+  constexpr int64_t kMinSecond = kMin / kNsPerSecond;  // -9223372036
+  // sec == kMinSecond - 1 时 base 会下溢 int64，所需最小亚秒值
+  constexpr int64_t kMinCarry = kNsPerSecond + (kMin % kNsPerSecond);  // 145224192
+
   const int64_t sub = static_cast<int64_t>(millisecond) * 1000000LL +
                       static_cast<int64_t>(microsecond) * 1000LL + nanosecond;
+  if (seconds > kMaxSecond || seconds < kMinSecond - 1) {
+    throw std::overflow_error("Time: timestamp out of int64 nanosecond range");
+  }
+  if (seconds == kMinSecond - 1) {
+    if (sub < kMinCarry) {
+      throw std::overflow_error("Time: timestamp out of int64 nanosecond range");
+    }
+    return kMin + (sub - kMinCarry);
+  }
+
+  const int64_t base = seconds * kNsPerSecond;  // 此时 base 一定落在 int64 范围内
   if (base > kMax - sub) {
     throw std::overflow_error("Time: timestamp out of int64 nanosecond range");
   }
@@ -108,6 +120,26 @@ int64_t wallClockSeconds(int year, int month, int day, int hour, int minute, int
          static_cast<int64_t>(minute) * 60LL + static_cast<int64_t>(second);
 }
 
+// Unix 纪元天数到公历日期的换算（Howard Hinnant civil_from_days 的逆运算）
+struct CivilDate {
+  int year;
+  unsigned month;
+  unsigned day;
+};
+
+CivilDate civilFromDays(int64_t z) noexcept {
+  z += 719468;
+  const int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+  const unsigned doe = static_cast<unsigned>(z - era * 146097);
+  const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  const int y = static_cast<int>(yoe) + static_cast<int>(era) * 400;
+  const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  const unsigned mp = (5 * doy + 2) / 153;
+  const unsigned d = doy - (153 * mp + 2) / 5 + 1;
+  const unsigned m = mp + (mp < 10 ? 3 : -9);
+  return {y + (m <= 2), m, d};
+}
+
 std::tm toTm(int year, int month, int day, int hour, int minute, int second) noexcept {
   std::tm t{};
   t.tm_year = year - 1900;
@@ -118,16 +150,6 @@ std::tm toTm(int year, int month, int day, int hour, int minute, int second) noe
   t.tm_sec = second;
   t.tm_isdst = -1;
   return t;
-}
-
-std::tm gmtimeOf(time_t seconds) noexcept {
-  std::tm r{};
-#if defined(_WIN32) || defined(_WIN64)
-  gmtime_s(&r, &seconds);
-#else
-  gmtime_r(&seconds, &r);
-#endif
-  return r;
 }
 
 std::tm localtimeOf(time_t seconds) noexcept {
@@ -244,26 +266,29 @@ Time::Time(const Timestamp& timestamp) {
   const SplitTimestamp split = splitTimestamp(timestamp.total());
   const int64_t sub = split.sub;
 
-  const std::tm r = gmtimeOf(static_cast<time_t>(split.seconds));
-  year_ = r.tm_year + 1900;
-  month_ = r.tm_mon + 1;
-  weekday_ = r.tm_wday;
-  day_ = r.tm_mday;
-  hour_ = r.tm_hour;
-  minute_ = r.tm_min;
-  second_ = r.tm_sec;
+  // 纯公历换算，不依赖 CRT gmtime 对 1970 年前或极端时间的支持
+  int64_t days = split.seconds / 86400LL;
+  int64_t secondOfDay = split.seconds % 86400LL;
+  if (secondOfDay < 0) {
+    secondOfDay += 86400LL;
+    --days;
+  }
+  const CivilDate date = civilFromDays(days);
+  year_ = date.year;
+  month_ = static_cast<int>(date.month);
+  weekday_ = static_cast<int>(((days + 4) % 7 + 7) % 7);
+  day_ = static_cast<int>(date.day);
+  hour_ = static_cast<int>(secondOfDay / 3600LL);
+  minute_ = static_cast<int>((secondOfDay % 3600LL) / 60LL);
+  second_ = static_cast<int>(secondOfDay % 60LL);
   millisecond_ = static_cast<int>(sub / 1000000);
   microsecond_ = static_cast<int>((sub / 1000) % 1000);
   nanosecond_ = static_cast<int>(sub % 1000);
 }
 
 UtcTimestamp Time::utcstamp() const {
-  std::tm t = toTm(year_, month_, day_, hour_, minute_, second_);
-#if defined(_WIN32) || defined(_WIN64)
-  const time_t seconds = _mkgmtime(&t);
-#else
-  const time_t seconds = timegm(&t);
-#endif
+  // 字段按 UTC 解释（纯公历日期换算，不依赖 CRT 的 timegm/_mkgmtime 范围）
+  const int64_t seconds = wallClockSeconds(year_, month_, day_, hour_, minute_, second_);
   const int64_t ns = checkedTimestampNs(seconds, millisecond_, microsecond_, nanosecond_);
   return UtcTimestamp(Timestamp(ns));
 }

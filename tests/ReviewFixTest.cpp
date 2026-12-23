@@ -360,8 +360,7 @@ TEST(ReviewFixTest, F04ExtremeTimestampAndDurationOverflowGuards) {
 
   EXPECT_NO_THROW({
     UtcTime utc{Timestamp(kMin)};
-    (void)utc.year();
-    (void)utc.utcstamp();
+    EXPECT_EQ(utc.utcstamp().total(), kMin);
   });
   EXPECT_NO_THROW({
     Time t{Timestamp(kMin)};
@@ -374,7 +373,7 @@ TEST(ReviewFixTest, F04ExtremeTimestampAndDurationOverflowGuards) {
   });
   EXPECT_NO_THROW({
     UtcTime utc{Timestamp(kMax)};
-    (void)utc.year();
+    EXPECT_EQ(utc.utcstamp().total(), kMax);
   });
 
   // 安全 duration -> 纳秒转换
